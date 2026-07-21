@@ -1,4 +1,4 @@
-# Game Web Launcher
+# Sample Launcher
 
 Launcher leve (Electron) para abrir a mesma página de jogo em várias contas isoladas — sem perfil completo de Chrome/Firefox, sem extensões e sem sync.
 

@@ -1,15 +1,15 @@
 :root {
-  --bg: #0b0e14;
-  --panel: #12161f;
-  --panel-2: #181d28;
-  --border: #252b38;
-  --text: #e8edf7;
-  --muted: #8b95a8;
-  --accent: #f5c518;
-  --accent-dim: #c9a012;
-  --primary: #2f6fed;
-  --primary-hover: #3d7dff;
-  --danger: #e35d6a;
+  --bg: #050505;
+  --panel: #0a0a0a;
+  --panel-2: #0f0f0f;
+  --border: #1a1a1a;
+  --text: #e4e4e4;
+  --muted: #6e6e6e;
+  --accent: #e6b800;
+  --accent-dim: #a88700;
+  --primary: #1a5ad9;
+  --primary-hover: #2a6aef;
+  --danger: #d94a57;
   --radius: 8px;
   --toolbar-h: 56px;
 }
@@ -41,7 +41,7 @@ body {
   align-items: center;
   gap: 12px;
   padding: 0 14px;
-  background: linear-gradient(180deg, #141923 0%, #0f131b 100%);
+  background: linear-gradient(180deg, #0c0c0c 0%, #050505 100%);
   border-bottom: 1px solid var(--border);
 }
 
@@ -85,8 +85,8 @@ body {
 }
 
 #urlInput:focus {
-  border-color: #3a4660;
-  box-shadow: 0 0 0 2px rgba(47, 111, 237, 0.2);
+  border-color: #2a2a2a;
+  box-shadow: 0 0 0 2px rgba(26, 90, 217, 0.25);
 }
 
 .btn-primary {
@@ -145,7 +145,7 @@ body {
 
 .btn-icon:hover {
   color: var(--text);
-  border-color: #364055;
+  border-color: #2a2a2a;
   background: var(--panel-2);
 }
 
@@ -155,7 +155,7 @@ body {
   display: grid;
   gap: 6px;
   padding: 6px;
-  background: #07090d;
+  background: #000;
 }
 
 .grid[data-cols="1"] { grid-template-columns: 1fr; }
@@ -179,9 +179,184 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 0 8px 0 12px;
-  background: linear-gradient(180deg, #171c27 0%, #12161f 100%);
+  background: linear-gradient(180deg, #111 0%, #0a0a0a 100%);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+}
+
+.pane-click-bar {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  background: #080808;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.pane-click-bar .btn-mini {
+  height: 22px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pane-click-bar .btn-mini:hover {
+  color: var(--text);
+  border-color: #2a2a2a;
+}
+
+.pane-click-bar .btn-mini.active {
+  color: #050505;
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
+.pane-click-bar .btn-mini.running {
+  color: #fff;
+  background: #1f9d55;
+  border-color: #1f9d55;
+  font-weight: 700;
+}
+
+.pane-click-bar .btn-mini.picking {
+  color: #050505;
+  background: #2a6aef;
+  border-color: #2a6aef;
+  font-weight: 700;
+}
+
+.pane-click-bar label.interval {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.pane-click-bar .interval input {
+  width: 64px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11px;
+  font-family: inherit;
+  outline: none;
+}
+
+.pane-click-bar .interval input:focus {
+  border-color: #2a2a2a;
+}
+
+.pane-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pane-body webview,
+.pane-body .pane-empty {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+.click-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  cursor: crosshair;
+  background: rgba(47, 111, 237, 0.12);
+  border: 2px dashed rgba(61, 125, 255, 0.7);
+}
+
+.click-overlay::after {
+  content: "Clique no ponto desejado (Esc cancela)";
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.92);
+  color: #c8c8c8;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.click-marker {
+  position: absolute;
+  z-index: 4;
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  margin-top: -9px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 10px rgba(245, 197, 24, 0.45);
+  pointer-events: none;
+  display: none;
+}
+
+.click-marker::before,
+.click-marker::after {
+  content: "";
+  position: absolute;
+  background: var(--accent);
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.click-marker::before {
+  width: 2px;
+  height: 22px;
+}
+
+.click-marker::after {
+  width: 22px;
+  height: 2px;
+}
+
+.click-marker.visible {
+  display: block;
+}
+
+.click-flash {
+  position: absolute;
+  z-index: 6;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  margin-top: -14px;
+  border-radius: 50%;
+  border: 2px solid rgba(245, 197, 24, 0.9);
+  background: rgba(245, 197, 24, 0.25);
+  pointer-events: none;
+  animation: click-pulse 280ms ease-out forwards;
+}
+
+@keyframes click-pulse {
+  from { transform: scale(0.4); opacity: 1; }
+  to { transform: scale(1.4); opacity: 0; }
 }
 
 .pane-title {
@@ -250,22 +425,37 @@ body {
   color: var(--danger);
 }
 
-.pane webview {
-  flex: 1;
-  width: 100%;
-  min-height: 0;
+.pane-actions .zoom-label {
+  width: auto;
+  min-width: 40px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.pane-actions .zoom-label:hover {
+  color: var(--accent);
+}
+
+.pane-actions .zoom-glyph {
+  font-size: 16px;
+  line-height: 1;
+  font-weight: 600;
+}
+
+.pane-body webview {
   background: #000;
 }
 
 .pane-empty {
-  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--muted);
   font-size: 12px;
   background:
-    radial-gradient(ellipse at center, rgba(47, 111, 237, 0.08), transparent 55%),
+    radial-gradient(ellipse at center, rgba(26, 90, 217, 0.06), transparent 55%),
     var(--panel);
 }
 
@@ -277,7 +467,7 @@ body {
 }
 
 .modal::backdrop {
-  background: rgba(0, 0, 0, 0.65);
+  background: rgba(0, 0, 0, 0.8);
 }
 
 .modal-card {
