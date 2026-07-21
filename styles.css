@@ -213,6 +213,16 @@ body {
   min-width: 0;
 }
 
+body.is-popout .grid {
+  padding: 0;
+  gap: 0;
+}
+
+body.is-popout .pane {
+  border: none;
+  border-radius: 0;
+}
+
 .pane {
   position: relative;
   display: flex;
@@ -223,6 +233,11 @@ body {
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
+}
+
+.pane.is-popped-out .pane-click-bar {
+  opacity: 0.45;
+  pointer-events: none;
 }
 
 .pane.is-focus {

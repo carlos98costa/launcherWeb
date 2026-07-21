@@ -1,3 +1,6 @@
+const POPOUT_ACCOUNT_ID = Number(new URLSearchParams(location.search).get('account')) || 0;
+const IS_POPOUT = document.body.classList.contains('is-popout') || POPOUT_ACCOUNT_ID > 0;
+
 const gridEl = document.getElementById('grid');
 const urlInput = document.getElementById('urlInput');
 const btnEnterAll = document.getElementById('btnEnterAll');
@@ -644,6 +647,7 @@ function startRename(titleEl, accountId) {
     title.addEventListener('click', () => startRename(title, accountId));
 
     input.replaceWith(title);
+    if (IS_POPOUT) document.title = nextName;
   };
 
   input.addEventListener('keydown', (e) => {
@@ -721,7 +725,104 @@ async function sendClick(webview, xRatio, yRatio) {
   }
 }
 
-function createPane(accountId) {
+function getPaneLiveUrl(pane) {
+  if (!pane) return '';
+  const wv = pane._webview;
+  try {
+    const live = wv?.getURL?.() || wv?.src || '';
+    if (live && live !== 'about:blank') return live;
+  } catch (_) {}
+  if (pane._urlInput?.value) {
+    const typed = normalizeUrl(pane._urlInput.value);
+    if (typed) return typed;
+  }
+  return getAccountUrl(pane._accountId || Number(pane.dataset.account));
+}
+
+function getPaneLiveState(pane) {
+  if (!pane) return {};
+  return {
+    url: getPaneLiveUrl(pane),
+    zoomFactor: typeof pane._getZoom === 'function' ? pane._getZoom() : getZoomFactor(pane._accountId),
+    autoClickRunning: !!pane._isAutoRunning?.(),
+  };
+}
+
+function parkPaneForPopout(accountId) {
+  const pane = gridEl.querySelector(`.pane[data-account="${accountId}"]`);
+  if (!pane || IS_POPOUT) return;
+
+  pane._stopAutoClick?.();
+  const url = getPaneLiveUrl(pane);
+  pane._parkedUrl = url || pane._parkedUrl || '';
+
+  try {
+    pane._webview?.removeAttribute('src');
+  } catch (_) {}
+
+  pane.classList.add('is-popped-out');
+  pane._hideWebview?.();
+  const empty = pane.querySelector('.pane-empty');
+  if (empty) {
+    empty.textContent = 'Esta conta está em janela separada. Feche a janela para devolver a aba ao launcher.';
+    empty.style.display = 'flex';
+  }
+}
+
+async function unparkPaneFromPopout(accountId, returnState = {}) {
+  if (IS_POPOUT) return;
+  const pane = gridEl.querySelector(`.pane[data-account="${accountId}"]`);
+  if (!pane?.classList.contains('is-popped-out')) return;
+
+  pane.classList.remove('is-popped-out');
+  const url =
+    (typeof returnState.url === 'string' && returnState.url.trim()) ||
+    pane._parkedUrl ||
+    getAccountUrl(accountId);
+  pane._parkedUrl = null;
+
+  if (url) {
+    if (pane._urlInput) pane._urlInput.value = url;
+    await pane._enter?.(url);
+    if (Number.isFinite(Number(returnState.zoomFactor))) {
+      await pane._setZoomFromHost?.(Number(returnState.zoomFactor));
+    }
+    if (returnState.autoClickRunning) {
+      // Espera a página carregar um pouco antes de retomar
+      setTimeout(() => pane._startAutoClick?.(), 500);
+    }
+  } else {
+    const empty = pane.querySelector('.pane-empty');
+    if (empty) empty.textContent = 'Cole a URL acima e clique em Iniciar';
+  }
+}
+
+async function openAccountPopout(accountId) {
+  const pane = gridEl.querySelector(`.pane[data-account="${accountId}"]`);
+  if (!pane) return false;
+
+  // Já aberta: só foca (mantém a aba estacionada)
+  if (await window.launcher.isPopoutOpen(accountId)) {
+    await window.launcher.openPopout(accountId, getPaneLiveState(pane));
+    if (!pane.classList.contains('is-popped-out')) parkPaneForPopout(accountId);
+    return true;
+  }
+
+  const state = getPaneLiveState(pane);
+  if (state.url) await saveAccountUrl(accountId, normalizeUrl(state.url) || state.url);
+  if (Number.isFinite(Number(state.zoomFactor))) {
+    await saveZoomFactor(accountId, Number(state.zoomFactor));
+  }
+
+  pane._stopAutoClick?.();
+
+  const ok = await window.launcher.openPopout(accountId, state);
+  if (ok) parkPaneForPopout(accountId);
+  return ok;
+}
+
+function createPane(accountId, options = {}) {
+  const isPopout = !!(options.isPopout || IS_POPOUT);
   const pane = document.createElement('section');
   pane.className = 'pane';
   pane.dataset.account = String(accountId);
@@ -762,6 +863,11 @@ function createPane(accountId) {
   const btnClose = mkBtn('Fechar página', ICONS.close, 'danger');
 
   actions.append(btnBack, btnRefresh, btnZoomOut, btnZoomLabel, btnZoomIn, btnPop, btnFs, btnPromote, btnClose);
+  if (isPopout) {
+    btnPromote.remove();
+    btnPop.title = 'Fechar janela';
+    btnClose.title = 'Fechar janela';
+  }
   bar.append(title, actions);
 
   // --- URL própria da conta ---
@@ -1067,6 +1173,14 @@ function createPane(accountId) {
       return false;
     }
 
+    if (!isPopout && pane.classList.contains('is-popped-out')) {
+      pane._parkedUrl = url;
+      paneUrlInput.value = url;
+      await saveAccountUrl(accountId, url);
+      await window.launcher.closePopout(accountId);
+      return true;
+    }
+
     paneUrlInput.value = url;
     await saveAccountUrl(accountId, url);
     webview.src = url;
@@ -1095,8 +1209,11 @@ function createPane(accountId) {
   btnZoomLabel.addEventListener('click', () => changeZoom('reset'));
 
   btnPop.addEventListener('click', () => {
-    const src = webview.getURL?.() || webview.src;
-    if (src) window.open(src, `_blank_account_${accountId}`);
+    if (isPopout) {
+      void window.launcher.closePopout(accountId);
+      return;
+    }
+    void openAccountPopout(accountId);
   });
 
   btnFs.addEventListener('click', () => {
@@ -1108,8 +1225,15 @@ function createPane(accountId) {
   });
 
   btnClose.addEventListener('click', async () => {
+    if (isPopout) {
+      await window.launcher.closePopout(accountId);
+      return;
+    }
+
     const remaining = getOpenAccounts().filter((id) => id !== accountId);
     const nextIds = remaining.length > 0 ? remaining : [1];
+
+    void window.launcher.closePopout(accountId);
 
     pane._destroy?.();
     try {
@@ -1149,6 +1273,9 @@ function createPane(accountId) {
   pane._showWebview = showWebview;
   pane._hideWebview = hideWebview;
   pane._stopAutoClick = stopAutoClick;
+  pane._startAutoClick = startAutoClick;
+  pane._isAutoRunning = () => !!autoTimer;
+  pane._getLiveState = () => getPaneLiveState(pane);
   pane._applyZoom = applyZoomToWebview;
   pane._getZoom = () => zoomFactor;
   pane._setZoomFromHost = async (factor) => {
@@ -1190,6 +1317,7 @@ function syncGrid(accountIdsOrCount) {
   for (const pane of existing) {
     const id = Number(pane.dataset.account);
     if (!desiredSet.has(id)) {
+      void window.launcher.closePopout(id);
       pane._destroy?.();
       pane.remove();
     }
@@ -1208,6 +1336,7 @@ function syncGrid(accountIdsOrCount) {
 
 function rebuildGrid(accountIdsOrCount) {
   stopAllAutoClicks();
+  void window.launcher.closeAllPopouts();
   gridEl.innerHTML = '';
   syncGrid(accountIdsOrCount);
 }
@@ -1226,6 +1355,13 @@ function enterAll() {
     const id = Number(pane.dataset.account);
     if (id > 0) accountUrls[String(id)] = url;
     if (pane._urlInput) pane._urlInput.value = url;
+
+    // Conta já está na janela separada: só atualiza a URL para quando voltar
+    if (pane.classList.contains('is-popped-out')) {
+      pane._parkedUrl = url;
+      return;
+    }
+
     if (pane._webview) pane._webview.src = url;
     pane._showWebview?.();
   });
@@ -1269,11 +1405,16 @@ async function clearAllSessions() {
   if (!ok) return;
 
   stopAllAutoClicks();
+  await window.launcher.closeAllPopouts();
 
   getWebviews().forEach((wv) => {
     wv.removeAttribute('src');
   });
-  gridEl.querySelectorAll('.pane').forEach((pane) => pane._hideWebview?.());
+  gridEl.querySelectorAll('.pane').forEach((pane) => {
+    pane.classList.remove('is-popped-out');
+    pane._parkedUrl = null;
+    pane._hideWebview?.();
+  });
 
   await window.launcher.clearAll(config.accountCount);
 }
@@ -1301,16 +1442,101 @@ async function applySettings(save) {
   syncGrid(openAccounts);
 }
 
+function bindZoomHandlers(getPaneByWebContentsId, getTargetPane) {
+  window.launcher.onZoomChanged(async ({ webContentsId, factor }) => {
+    const pane = getPaneByWebContentsId(webContentsId);
+    if (!pane?._setZoomFromHost) return;
+    lastFocusedAccountId = Number(pane.dataset.account) || lastFocusedAccountId;
+    await pane._setZoomFromHost(factor);
+  });
+
+  window.launcher.onZoomShortcut(async ({ action }) => {
+    const pane = getTargetPane();
+    if (!pane?._getZoom || !pane?._setZoomFromHost) return;
+    const current = pane._getZoom();
+    let next = current;
+    if (action === 'in') next = current + ZOOM_STEP;
+    else if (action === 'out') next = current - ZOOM_STEP;
+    else next = 1;
+    await pane._setZoomFromHost(next);
+  });
+}
+
+async function initPopout() {
+  const accountId = POPOUT_ACCOUNT_ID;
+  if (!accountId || !gridEl) return;
+
+  document.title = getAccountName(accountId);
+  gridEl.dataset.layout = 'equal';
+  gridEl.dataset.cols = '1';
+
+  const launch = (await window.launcher.takePopoutLaunchState(accountId)) || {};
+
+  const pane = createPane(accountId, { isPopout: true });
+  pane.classList.add('is-focus');
+  gridEl.appendChild(pane);
+
+  const url = launch.url || getAccountUrl(accountId) || config.lastUrl || '';
+  if (url) {
+    pane._urlInput.value = url;
+    await pane._enter(url);
+  }
+
+  if (Number.isFinite(Number(launch.zoomFactor))) {
+    await pane._setZoomFromHost(Number(launch.zoomFactor));
+  }
+
+  if (launch.autoClickRunning) {
+    const resume = () => {
+      if (pane._webview?.src) pane._startAutoClick?.();
+      else setTimeout(resume, 300);
+    };
+    setTimeout(resume, 600);
+  }
+
+  const flushAndClose = async () => {
+    const state = getPaneLiveState(pane);
+    if (state.url) await saveAccountUrl(accountId, normalizeUrl(state.url) || state.url);
+    if (Number.isFinite(Number(state.zoomFactor))) {
+      await saveZoomFactor(accountId, Number(state.zoomFactor));
+    }
+    await window.launcher.reportPopoutState(accountId, state);
+    await window.launcher.confirmPopoutClose(accountId);
+  };
+
+  window.launcher.onPopoutPrepareClose(() => {
+    void flushAndClose();
+  });
+
+  bindZoomHandlers(
+    (webContentsId) => {
+      try {
+        return pane._webview?.getWebContentsId?.() === webContentsId ? pane : null;
+      } catch (_) {
+        return null;
+      }
+    },
+    () => pane
+  );
+}
+
 async function init() {
   config = await window.launcher.getConfig();
   if (!config.autoClick) config.autoClick = {};
   if (!config.zoomFactors) config.zoomFactors = {};
+  if (!config.accountNames) config.accountNames = {};
   if (!config.accountUrls) config.accountUrls = {};
   if (!Array.isArray(config.openAccounts)) config.openAccounts = [];
   config.layoutMode = normalizeLayoutMode(config.layoutMode);
   if (!config.layoutSplits || typeof config.layoutSplits !== 'object') {
     config.layoutSplits = { cols: [], rows: [], focusMain: 0.72 };
   }
+
+  if (IS_POPOUT) {
+    await initPopout();
+    return;
+  }
+
   urlInput.value = config.lastUrl || '';
 
   if (config.clearSessionOnStart) {
@@ -1364,6 +1590,12 @@ async function init() {
     applySettings(value === 'save');
   });
 
+  window.launcher.onPopoutClosed((payload) => {
+    const accountId = payload?.accountId;
+    if (!accountId) return;
+    void unparkPaneFromPopout(accountId, payload);
+  });
+
   const findPaneByWebContentsId = (webContentsId) => {
     return [...gridEl.querySelectorAll('.pane')].find((pane) => {
       try {
@@ -1382,23 +1614,7 @@ async function init() {
     return gridEl.querySelector('.pane');
   };
 
-  window.launcher.onZoomChanged(async ({ webContentsId, factor }) => {
-    const pane = findPaneByWebContentsId(webContentsId);
-    if (!pane?._setZoomFromHost) return;
-    lastFocusedAccountId = Number(pane.dataset.account) || lastFocusedAccountId;
-    await pane._setZoomFromHost(factor);
-  });
-
-  window.launcher.onZoomShortcut(async ({ action }) => {
-    const pane = getTargetPane();
-    if (!pane?._getZoom || !pane?._setZoomFromHost) return;
-    const current = pane._getZoom();
-    let next = current;
-    if (action === 'in') next = current + ZOOM_STEP;
-    else if (action === 'out') next = current - ZOOM_STEP;
-    else next = 1;
-    await pane._setZoomFromHost(next);
-  });
+  bindZoomHandlers(findPaneByWebContentsId, getTargetPane);
 }
 
 init();

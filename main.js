@@ -53,10 +53,130 @@ function saveConfig(partial) {
 }
 
 let mainWindow = null;
+/** @type {Map<number, import('electron').BrowserWindow>} */
+const popoutWindows = new Map();
+/** Estado ao abrir a janela (url, zoom, auto-click…) */
+const popoutLaunchState = new Map();
+/** Estado ao fechar, devolvido ao launcher */
+const popoutReturnState = new Map();
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 5;
 const ZOOM_STEP = 0.1;
+
+const WINDOW_PREFS = {
+  preload: path.join(__dirname, 'preload.js'),
+  contextIsolation: true,
+  nodeIntegration: false,
+  webviewTag: true,
+  sandbox: false,
+};
+
+function bindZoomShortcuts(win) {
+  win.webContents.on('before-input-event', (event, input) => {
+    const action = isZoomShortcut(input);
+    if (!action) return;
+    event.preventDefault();
+    win.webContents.send('zoom:shortcut', { action });
+  });
+}
+
+function getAccountTitle(accountId) {
+  try {
+    const cfg = loadConfig();
+    const name = cfg.accountNames?.[String(accountId)];
+    if (typeof name === 'string' && name.trim()) return name.trim();
+  } catch (_) {}
+  return `Conta ${accountId}`;
+}
+
+function normalizePopoutState(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  const url = typeof raw.url === 'string' ? raw.url.trim() : '';
+  const zoomFactor = Number(raw.zoomFactor);
+  return {
+    url: url || '',
+    zoomFactor: Number.isFinite(zoomFactor) ? zoomFactor : undefined,
+    autoClickRunning: !!raw.autoClickRunning,
+  };
+}
+
+function notifyMainPopoutClosed(accountId) {
+  const id = Number(accountId);
+  const state = popoutReturnState.get(id) || {};
+  popoutReturnState.delete(id);
+  popoutLaunchState.delete(id);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('popout:closed', { accountId: id, ...state });
+  }
+}
+
+function createPopoutWindow(accountId) {
+  const id = Number(accountId);
+  if (!Number.isFinite(id) || id < 1) return null;
+
+  const existing = popoutWindows.get(id);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.focus();
+    return existing;
+  }
+
+  const win = new BrowserWindow({
+    width: 1100,
+    height: 800,
+    minWidth: 640,
+    minHeight: 480,
+    backgroundColor: '#0d1117',
+    title: getAccountTitle(id),
+    webPreferences: { ...WINDOW_PREFS },
+  });
+
+  win.loadFile('popout.html', { query: { account: String(id) } });
+  win.setMenuBarVisibility(false);
+  bindZoomShortcuts(win);
+
+  win.on('close', (e) => {
+    if (win.__forceClose || win.isDestroyed()) return;
+    // Pede à janela o estado atual (URL/zoom/auto-click) antes de destruir
+    e.preventDefault();
+    if (win.__flushRequested) return;
+    win.__flushRequested = true;
+    if (!win.webContents.isDestroyed()) {
+      win.webContents.send('popout:prepare-close');
+    }
+    // Fallback se o renderer não responder
+    setTimeout(() => {
+      if (win.isDestroyed()) return;
+      win.__forceClose = true;
+      win.close();
+    }, 400);
+  });
+
+  win.on('closed', () => {
+    popoutWindows.delete(id);
+    notifyMainPopoutClosed(id);
+  });
+
+  popoutWindows.set(id, win);
+  return win;
+}
+
+function closePopoutWindow(accountId) {
+  const id = Number(accountId);
+  const win = popoutWindows.get(id);
+  if (win && !win.isDestroyed()) {
+    win.close();
+    return true;
+  }
+  return false;
+}
+
+function closeAllPopouts() {
+  for (const win of [...popoutWindows.values()]) {
+    if (!win.isDestroyed()) win.close();
+  }
+}
 
 function clampZoom(factor) {
   const rounded = Math.round(Number(factor) * 100) / 100;
@@ -101,24 +221,16 @@ function createWindow() {
     minHeight: 600,
     backgroundColor: '#0d1117',
     title: 'Sample Launcher',
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      webviewTag: true,
-      sandbox: false,
-    },
+    webPreferences: { ...WINDOW_PREFS },
   });
 
   mainWindow.loadFile('index.html');
   mainWindow.setMenuBarVisibility(false);
+  bindZoomShortcuts(mainWindow);
 
-  // Atalhos de zoom quando o foco está na UI do launcher (não na webview)
-  mainWindow.webContents.on('before-input-event', (event, input) => {
-    const action = isZoomShortcut(input);
-    if (!action) return;
-    event.preventDefault();
-    mainWindow.webContents.send('zoom:shortcut', { action });
+  mainWindow.on('closed', () => {
+    closeAllPopouts();
+    mainWindow = null;
   });
 }
 
@@ -158,7 +270,68 @@ app.on('window-all-closed', () => {
 
 ipcMain.handle('config:get', () => loadConfig());
 
-ipcMain.handle('config:set', (_e, partial) => saveConfig(partial));
+ipcMain.handle('config:set', (_e, partial) => {
+  const next = saveConfig(partial);
+  // Atualiza título das janelas popout se o nome da conta mudou
+  if (partial && partial.accountNames && typeof partial.accountNames === 'object') {
+    for (const [id, win] of popoutWindows) {
+      if (win.isDestroyed()) continue;
+      win.setTitle(getAccountTitle(id));
+    }
+  }
+  return next;
+});
+
+ipcMain.handle('popout:open', (_e, accountId, state) => {
+  const id = Number(accountId);
+  if (!Number.isFinite(id) || id < 1) return false;
+
+  const existing = popoutWindows.get(id);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.focus();
+    return true;
+  }
+
+  popoutLaunchState.set(id, normalizePopoutState(state));
+  const win = createPopoutWindow(id);
+  return !!win;
+});
+
+ipcMain.handle('popout:takeLaunchState', (_e, accountId) => {
+  const id = Number(accountId);
+  const state = popoutLaunchState.get(id) || {};
+  popoutLaunchState.delete(id);
+  return state;
+});
+
+ipcMain.handle('popout:reportState', (_e, accountId, state) => {
+  const id = Number(accountId);
+  popoutReturnState.set(id, normalizePopoutState(state));
+  return true;
+});
+
+ipcMain.handle('popout:confirmClose', (_e, accountId) => {
+  const id = Number(accountId);
+  const win = popoutWindows.get(id);
+  if (win && !win.isDestroyed()) {
+    win.__forceClose = true;
+    win.close();
+  }
+  return true;
+});
+
+ipcMain.handle('popout:close', (_e, accountId) => closePopoutWindow(accountId));
+
+ipcMain.handle('popout:closeAll', () => {
+  closeAllPopouts();
+  return true;
+});
+
+ipcMain.handle('popout:isOpen', (_e, accountId) => {
+  const win = popoutWindows.get(Number(accountId));
+  return !!(win && !win.isDestroyed());
+});
 
 /**
  * Fallback de clique “real”. mouseDown do Chromium foca a webview —
@@ -189,12 +362,17 @@ ipcMain.handle('webview:sendClick', (_e, webContentsId, x, y, restore = {}) => {
       } catch (_) {}
     }
   }
+  let hostWin = null;
+  try {
+    const host = wc.hostWebContents;
+    if (host && !host.isDestroyed()) {
+      hostWin = BrowserWindow.fromWebContents(host);
+    }
+  } catch (_) {}
+
   const restoreHost =
     !!restore?.restoreHost ||
-    (!previous &&
-      !!mainWindow &&
-      !mainWindow.isDestroyed() &&
-      mainWindow.webContents.isFocused());
+    (!previous && !!hostWin && !hostWin.isDestroyed() && hostWin.webContents.isFocused());
 
   try {
     wc.sendInputEvent({ type: 'mouseMove', x: px, y: py, modifiers: [] });
@@ -224,8 +402,8 @@ ipcMain.handle('webview:sendClick', (_e, webContentsId, x, y, restore = {}) => {
         previous.focus();
         return;
       }
-      if (restoreHost && mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.focus();
+      if (restoreHost && hostWin && !hostWin.isDestroyed()) {
+        hostWin.webContents.focus();
       }
     } catch (_) {}
   };

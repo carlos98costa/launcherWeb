@@ -7,6 +7,23 @@ contextBridge.exposeInMainWorld('launcher', {
   clearAll: (count) => ipcRenderer.invoke('session:clearAll', count),
   sendWebviewClick: (webContentsId, x, y, restore) =>
     ipcRenderer.invoke('webview:sendClick', webContentsId, x, y, restore),
+  openPopout: (accountId, state) => ipcRenderer.invoke('popout:open', accountId, state),
+  takePopoutLaunchState: (accountId) => ipcRenderer.invoke('popout:takeLaunchState', accountId),
+  reportPopoutState: (accountId, state) => ipcRenderer.invoke('popout:reportState', accountId, state),
+  confirmPopoutClose: (accountId) => ipcRenderer.invoke('popout:confirmClose', accountId),
+  closePopout: (accountId) => ipcRenderer.invoke('popout:close', accountId),
+  closeAllPopouts: () => ipcRenderer.invoke('popout:closeAll'),
+  isPopoutOpen: (accountId) => ipcRenderer.invoke('popout:isOpen', accountId),
+  onPopoutClosed: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('popout:closed', listener);
+    return () => ipcRenderer.removeListener('popout:closed', listener);
+  },
+  onPopoutPrepareClose: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('popout:prepare-close', listener);
+    return () => ipcRenderer.removeListener('popout:prepare-close', listener);
+  },
   onZoomChanged: (callback) => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('zoom:changed', listener);
