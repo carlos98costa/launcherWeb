@@ -13,6 +13,10 @@ const DEFAULT_CONFIG = {
   autoClick: {},
   // Por conta: fator de zoom da página (1 = 100%)
   zoomFactors: {},
+  // Por conta: última URL usada nessa aba
+  accountUrls: {},
+  // IDs das abas abertas (ex.: [1,2,4]). Vazio = 1..accountCount
+  openAccounts: [],
 };
 
 function loadConfig() {

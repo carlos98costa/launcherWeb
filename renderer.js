@@ -16,7 +16,9 @@ const clearOnStartCheck = document.getElementById('clearOnStart');
  *  clearSessionOnStart: boolean,
  *  accountNames: Record<string, string>,
  *  autoClick: Record<string, { x: number, y: number, intervalMs: number }>,
- *  zoomFactors: Record<string, number>
+ *  zoomFactors: Record<string, number>,
+ *  accountUrls: Record<string, string>,
+ *  openAccounts: number[]
  * }} */
 let config = {
   accountCount: 4,
@@ -25,6 +27,8 @@ let config = {
   accountNames: {},
   autoClick: {},
   zoomFactors: {},
+  accountUrls: {},
+  openAccounts: [],
 };
 
 const LAYOUT_CYCLE = [1, 2, 3, 4, 6, 9];
@@ -51,6 +55,18 @@ function gridColsFor(count) {
   if (count <= 4) return 2;
   if (count <= 6) return 3;
   return 3;
+}
+
+function accountsFromCount(count) {
+  const n = Math.max(1, Number(count) || 1);
+  return Array.from({ length: n }, (_, i) => i + 1);
+}
+
+function getOpenAccounts() {
+  if (Array.isArray(config.openAccounts) && config.openAccounts.length > 0) {
+    return config.openAccounts.map(Number).filter((id) => id > 0);
+  }
+  return accountsFromCount(config.accountCount);
 }
 
 function icon(paths) {
@@ -119,6 +135,19 @@ async function saveAccountName(accountId, rawName) {
 
   config = await window.launcher.setConfig({ accountNames: names });
   return getAccountName(accountId);
+}
+
+function getAccountUrl(accountId) {
+  const custom = config.accountUrls?.[String(accountId)];
+  if (typeof custom === 'string' && custom.trim()) return custom.trim();
+  return config.lastUrl || '';
+}
+
+async function saveAccountUrl(accountId, url) {
+  const key = String(accountId);
+  const accountUrls = { ...(config.accountUrls || {}), [key]: url };
+  config = await window.launcher.setConfig({ accountUrls });
+  return url;
 }
 
 function getAutoClickConfig(accountId) {
@@ -279,10 +308,31 @@ function createPane(accountId) {
   const btnZoomIn = mkBtn('Aumentar zoom (Ctrl++)', '<span class="zoom-glyph">+</span>');
   const btnPop = mkBtn('Abrir em janela', ICONS.popout);
   const btnFs = mkBtn('Tela cheia da conta', ICONS.fullscreen);
-  const btnClose = mkBtn('Limpar página', ICONS.close, 'danger');
+  const btnClose = mkBtn('Fechar página', ICONS.close, 'danger');
 
   actions.append(btnBack, btnRefresh, btnZoomOut, btnZoomLabel, btnZoomIn, btnPop, btnFs, btnClose);
   bar.append(title, actions);
+
+  // --- URL própria da conta ---
+  const urlBar = document.createElement('div');
+  urlBar.className = 'pane-url-bar';
+
+  const paneUrlInput = document.createElement('input');
+  paneUrlInput.type = 'url';
+  paneUrlInput.className = 'pane-url-input';
+  paneUrlInput.spellcheck = false;
+  paneUrlInput.autocomplete = 'off';
+  paneUrlInput.placeholder = 'URL desta conta…';
+  paneUrlInput.value = getAccountUrl(accountId);
+  paneUrlInput.setAttribute('aria-label', `URL da conta ${accountId}`);
+
+  const btnEnter = document.createElement('button');
+  btnEnter.type = 'button';
+  btnEnter.className = 'btn-mini btn-enter';
+  btnEnter.innerHTML = `${ICONS.play}<span>Iniciar</span>`;
+  btnEnter.title = 'Abrir só nesta conta (não altera as outras)';
+
+  urlBar.append(paneUrlInput, btnEnter);
 
   // --- Auto-click toolbar ---
   const clickBar = document.createElement('div');
@@ -319,7 +369,7 @@ function createPane(accountId) {
 
   const empty = document.createElement('div');
   empty.className = 'pane-empty';
-  empty.textContent = 'Aguardando URL…';
+  empty.textContent = 'Cole a URL acima e clique em Iniciar';
 
   const webview = document.createElement('webview');
   webview.setAttribute('partition', `persist:account-${accountId}`);
@@ -532,8 +582,30 @@ function createPane(accountId) {
     exitPickMode();
     webview.style.display = 'none';
     empty.style.display = 'flex';
-    empty.textContent = 'Aguardando URL…';
+    empty.textContent = 'Cole a URL acima e clique em Iniciar';
   };
+
+  const enterThis = async (rawUrl) => {
+    const url = normalizeUrl(rawUrl ?? paneUrlInput.value);
+    if (!url) {
+      paneUrlInput.focus();
+      return false;
+    }
+
+    paneUrlInput.value = url;
+    await saveAccountUrl(accountId, url);
+    webview.src = url;
+    showWebview();
+    return true;
+  };
+
+  btnEnter.addEventListener('click', () => enterThis());
+  paneUrlInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      enterThis();
+    }
+  });
 
   btnBack.addEventListener('click', () => {
     if (typeof webview.goBack === 'function' && webview.canGoBack()) webview.goBack();
@@ -560,9 +632,27 @@ function createPane(accountId) {
     }
   });
 
-  btnClose.addEventListener('click', () => {
-    webview.removeAttribute('src');
-    hideWebview();
+  btnClose.addEventListener('click', async () => {
+    const remaining = getOpenAccounts().filter((id) => id !== accountId);
+    const nextIds = remaining.length > 0 ? remaining : [1];
+
+    pane._destroy?.();
+    try {
+      webview.removeAttribute('src');
+    } catch (_) {}
+    pane.remove();
+
+    config = await window.launcher.setConfig({
+      openAccounts: nextIds,
+      accountCount: nextIds.length,
+    });
+
+    // Se fechou a última aba, reabre uma vazia; senão só ajusta o layout
+    if (remaining.length === 0) {
+      syncGrid(nextIds);
+    } else {
+      gridEl.dataset.cols = String(gridColsFor(nextIds.length));
+    }
   });
 
   webview.addEventListener('did-start-loading', showWebview);
@@ -576,9 +666,11 @@ function createPane(accountId) {
   updateMarker();
   updateAutoButton();
 
-  pane.append(bar, clickBar, body);
+  pane.append(bar, urlBar, clickBar, body);
   pane._webview = webview;
   pane._accountId = accountId;
+  pane._urlInput = paneUrlInput;
+  pane._enter = enterThis;
   pane._showWebview = showWebview;
   pane._hideWebview = hideWebview;
   pane._stopAutoClick = stopAutoClick;
@@ -604,39 +696,44 @@ function stopAllAutoClicks() {
 }
 
 /**
- * Atualiza a quantidade de painéis sem destruir os que já existem.
- * Assim, páginas/sessões em memória das contas que permanecem continuam abertas.
+ * Atualiza as abas abertas sem destruir as que já existem e devem permanecer.
+ * Assim, páginas/sessões em memória das contas que ficam continuam abertas.
+ * @param {number[] | number} [accountIdsOrCount]
  */
-function syncGrid(count) {
-  const target = Math.max(1, Number(count) || 1);
-  gridEl.dataset.cols = String(gridColsFor(target));
+function syncGrid(accountIdsOrCount) {
+  const desired = Array.isArray(accountIdsOrCount)
+    ? accountIdsOrCount.map(Number).filter((id) => id > 0)
+    : typeof accountIdsOrCount === 'number'
+      ? accountsFromCount(accountIdsOrCount)
+      : getOpenAccounts();
 
+  const ids = desired.length > 0 ? desired : [1];
+  gridEl.dataset.cols = String(gridColsFor(ids.length));
+
+  const desiredSet = new Set(ids);
   const existing = [...gridEl.querySelectorAll('.pane')];
-  const byId = new Map(existing.map((pane) => [Number(pane.dataset.account), pane]));
 
-  // Remove painéis acima do novo limite (só esses perdem a página em memória)
   for (const pane of existing) {
     const id = Number(pane.dataset.account);
-    if (id > target) {
+    if (!desiredSet.has(id)) {
       pane._destroy?.();
       pane.remove();
-      byId.delete(id);
     }
   }
 
   // Adiciona painéis faltantes; os existentes ficam intactos (webview + URL)
   // Não remonta/reordena webviews no DOM — isso as reiniciaria no Electron.
-  for (let i = 1; i <= target; i++) {
-    if (!byId.has(i)) {
-      gridEl.appendChild(createPane(i));
+  for (const id of ids) {
+    if (!gridEl.querySelector(`.pane[data-account="${id}"]`)) {
+      gridEl.appendChild(createPane(id));
     }
   }
 }
 
-function rebuildGrid(count) {
+function rebuildGrid(accountIdsOrCount) {
   stopAllAutoClicks();
   gridEl.innerHTML = '';
-  syncGrid(count);
+  syncGrid(accountIdsOrCount);
 }
 
 function enterAll() {
@@ -647,14 +744,18 @@ function enterAll() {
   }
 
   urlInput.value = url;
-  window.launcher.setConfig({ lastUrl: url });
 
-  getWebviews().forEach((wv) => {
-    wv.src = url;
+  const accountUrls = { ...(config.accountUrls || {}) };
+  gridEl.querySelectorAll('.pane').forEach((pane) => {
+    const id = Number(pane.dataset.account);
+    if (id > 0) accountUrls[String(id)] = url;
+    if (pane._urlInput) pane._urlInput.value = url;
+    if (pane._webview) pane._webview.src = url;
+    pane._showWebview?.();
   });
 
-  gridEl.querySelectorAll('.pane').forEach((pane) => {
-    pane._showWebview?.();
+  window.launcher.setConfig({ lastUrl: url, accountUrls }).then((next) => {
+    config = next;
   });
 }
 
@@ -681,7 +782,7 @@ async function clearAllSessions() {
 }
 
 function openSettings() {
-  accountCountSelect.value = String(config.accountCount);
+  accountCountSelect.value = String(getOpenAccounts().length || config.accountCount);
   clearOnStartCheck.checked = !!config.clearSessionOnStart;
   settingsDialog.showModal();
 }
@@ -691,27 +792,31 @@ async function applySettings(save) {
 
   const nextCount = Number(accountCountSelect.value) || 4;
   const clearOnStart = clearOnStartCheck.checked;
+  const openAccounts = accountsFromCount(nextCount);
 
   config = await window.launcher.setConfig({
     accountCount: nextCount,
+    openAccounts,
     clearSessionOnStart: clearOnStart,
     lastUrl: normalizeUrl(urlInput.value) || config.lastUrl,
   });
 
-  syncGrid(config.accountCount);
+  syncGrid(openAccounts);
 }
 
 async function init() {
   config = await window.launcher.getConfig();
   if (!config.autoClick) config.autoClick = {};
   if (!config.zoomFactors) config.zoomFactors = {};
+  if (!config.accountUrls) config.accountUrls = {};
+  if (!Array.isArray(config.openAccounts)) config.openAccounts = [];
   urlInput.value = config.lastUrl || '';
 
   if (config.clearSessionOnStart) {
     await window.launcher.clearAll(config.accountCount);
   }
 
-  rebuildGrid(config.accountCount);
+  rebuildGrid(getOpenAccounts());
 
   btnEnterAll.addEventListener('click', enterAll);
   btnRefreshAll.addEventListener('click', refreshAll);
@@ -719,10 +824,12 @@ async function init() {
   btnSettings.addEventListener('click', openSettings);
 
   btnLayout.addEventListener('click', async () => {
-    const idx = LAYOUT_CYCLE.indexOf(config.accountCount);
-    const next = LAYOUT_CYCLE[(idx + 1) % LAYOUT_CYCLE.length];
-    config = await window.launcher.setConfig({ accountCount: next });
-    syncGrid(config.accountCount);
+    const currentCount = getOpenAccounts().length || config.accountCount;
+    const idx = LAYOUT_CYCLE.indexOf(currentCount);
+    const next = LAYOUT_CYCLE[(idx >= 0 ? idx + 1 : 0) % LAYOUT_CYCLE.length];
+    const openAccounts = accountsFromCount(next);
+    config = await window.launcher.setConfig({ accountCount: next, openAccounts });
+    syncGrid(openAccounts);
   });
 
   urlInput.addEventListener('keydown', (e) => {
