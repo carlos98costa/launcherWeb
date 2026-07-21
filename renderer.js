@@ -1,9 +1,11 @@
 const gridEl = document.getElementById('grid');
 const urlInput = document.getElementById('urlInput');
 const btnEnterAll = document.getElementById('btnEnterAll');
+const btnAddTab = document.getElementById('btnAddTab');
 const btnRefreshAll = document.getElementById('btnRefreshAll');
 const btnClearAll = document.getElementById('btnClearAll');
 const btnLayout = document.getElementById('btnLayout');
+const layoutMenu = document.getElementById('layoutMenu');
 const btnSettings = document.getElementById('btnSettings');
 const settingsDialog = document.getElementById('settingsDialog');
 const settingsForm = document.getElementById('settingsForm');
@@ -18,7 +20,10 @@ const clearOnStartCheck = document.getElementById('clearOnStart');
  *  autoClick: Record<string, { x: number, y: number, intervalMs: number }>,
  *  zoomFactors: Record<string, number>,
  *  accountUrls: Record<string, string>,
- *  openAccounts: number[]
+ *  openAccounts: number[],
+ *  layoutMode: 'equal' | 'focus-right' | 'focus-bottom',
+ *  focusAccountId: number | null,
+ *  layoutSplits: { cols: number[], rows: number[], focusMain: number }
  * }} */
 let config = {
   accountCount: 4,
@@ -29,17 +34,26 @@ let config = {
   zoomFactors: {},
   accountUrls: {},
   openAccounts: [],
+  layoutMode: 'equal',
+  focusAccountId: null,
+  layoutSplits: { cols: [], rows: [], focusMain: 0.72 },
 };
 
-const LAYOUT_CYCLE = [1, 2, 3, 4, 6, 9];
+const LAYOUT_MODES = ['equal', 'focus-right', 'focus-bottom'];
 const MIN_INTERVAL_MS = 100;
 const DEFAULT_INTERVAL_MS = 1000;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 5;
 const ZOOM_STEP = 0.1;
+const MIN_SPLIT_FR = 0.15;
+const MIN_FOCUS_MAIN = 0.45;
+const MAX_FOCUS_MAIN = 0.88;
 
 /** @type {number | null} */
 let lastFocusedAccountId = null;
+
+/** @type {ReturnType<typeof setTimeout> | null} */
+let saveSplitsTimer = null;
 
 function normalizeUrl(raw) {
   const value = (raw || '').trim();
@@ -55,6 +69,414 @@ function gridColsFor(count) {
   if (count <= 4) return 2;
   if (count <= 6) return 3;
   return 3;
+}
+
+function gridRowsFor(count, cols) {
+  return Math.max(1, Math.ceil(count / cols));
+}
+
+function normalizeLayoutMode(mode) {
+  return LAYOUT_MODES.includes(mode) ? mode : 'equal';
+}
+
+function getLayoutMode() {
+  return normalizeLayoutMode(config.layoutMode);
+}
+
+function getLayoutSplits() {
+  const raw = config.layoutSplits || {};
+  const focusMain = Number(raw.focusMain);
+  return {
+    cols: Array.isArray(raw.cols) ? raw.cols.map(Number).filter((n) => n > 0) : [],
+    rows: Array.isArray(raw.rows) ? raw.rows.map(Number).filter((n) => n > 0) : [],
+    focusMain: Number.isFinite(focusMain)
+      ? Math.min(MAX_FOCUS_MAIN, Math.max(MIN_FOCUS_MAIN, focusMain))
+      : 0.72,
+  };
+}
+
+function ensureSplitArray(values, length) {
+  if (length <= 0) return [];
+  if (Array.isArray(values) && values.length === length && values.every((n) => n > 0)) {
+    return values.map(Number);
+  }
+  return Array.from({ length }, () => 1);
+}
+
+function normalizeFrPair(a, b, min = MIN_SPLIT_FR) {
+  let nextA = Math.max(min, a);
+  let nextB = Math.max(min, b);
+  const total = nextA + nextB;
+  return [nextA / total, nextB / total];
+}
+
+function scheduleSaveSplits(partial) {
+  const prev = getLayoutSplits();
+  config.layoutSplits = {
+    cols: partial.cols ?? prev.cols,
+    rows: partial.rows ?? prev.rows,
+    focusMain: partial.focusMain ?? prev.focusMain,
+  };
+  if (saveSplitsTimer) clearTimeout(saveSplitsTimer);
+  saveSplitsTimer = setTimeout(() => {
+    saveSplitsTimer = null;
+    window.launcher.setConfig({ layoutSplits: config.layoutSplits }).then((next) => {
+      config = next;
+    });
+  }, 250);
+}
+
+function getFocusAccountId(ids = getOpenAccounts()) {
+  const list = ids.length > 0 ? ids : [1];
+  const wanted = Number(config.focusAccountId);
+  if (list.includes(wanted)) return wanted;
+  return list[0];
+}
+
+async function setFocusAccount(accountId) {
+  const id = Number(accountId);
+  if (!id) return;
+  config.focusAccountId = id;
+  lastFocusedAccountId = id;
+  applyLayout();
+  config = await window.launcher.setConfig({ focusAccountId: id });
+}
+
+function clearSplitters() {
+  gridEl.querySelectorAll('.grid-splitter').forEach((el) => el.remove());
+}
+
+function frListToCss(values) {
+  return values.map((v) => `${v}fr`).join(' ');
+}
+
+/**
+ * Posiciona splitters e aplica template do grid sem mover nós no DOM
+ * (webviews do Electron reiniciam se forem reordenadas).
+ */
+function applyLayout() {
+  const ids = getOpenAccounts();
+  const count = Math.max(1, ids.length);
+  const mode = count <= 1 ? 'equal' : getLayoutMode();
+  const splits = getLayoutSplits();
+  const cols = gridColsFor(count);
+  const rows = gridRowsFor(count, cols);
+
+  gridEl.dataset.layout = mode;
+  gridEl.dataset.cols = String(cols);
+  gridEl.style.removeProperty('grid-template-columns');
+  gridEl.style.removeProperty('grid-template-rows');
+  gridEl.style.removeProperty('--thumb-track');
+
+  const panes = [...gridEl.querySelectorAll('.pane')];
+  const focusId = getFocusAccountId(ids);
+
+  for (const pane of panes) {
+    const id = Number(pane.dataset.account);
+    pane.classList.remove('is-focus', 'is-thumb');
+    pane.style.removeProperty('grid-column');
+    pane.style.removeProperty('grid-row');
+
+    if (mode === 'equal' || count <= 1) {
+      if (pane._webview) pane._webview.style.pointerEvents = '';
+      continue;
+    }
+
+    if (id === focusId) {
+      pane.classList.add('is-focus');
+      if (pane._webview) pane._webview.style.pointerEvents = '';
+    } else {
+      pane.classList.add('is-thumb');
+      if (pane._webview) pane._webview.style.pointerEvents = 'none';
+    }
+  }
+
+  if (mode === 'equal' || count <= 1) {
+    const colFr = ensureSplitArray(splits.cols, cols);
+    const rowFr = ensureSplitArray(splits.rows, rows);
+    config.layoutSplits = { ...splits, cols: colFr, rows: rowFr };
+    gridEl.style.gridTemplateColumns = frListToCss(colFr);
+    gridEl.style.gridTemplateRows = frListToCss(rowFr);
+
+    // Posição implícita por ordem DOM — não reordenar
+    panes.forEach((pane) => {
+      pane.style.gridColumn = '';
+      pane.style.gridRow = '';
+    });
+  } else if (mode === 'focus-right') {
+    const main = splits.focusMain;
+    const side = Math.max(0.12, 1 - main);
+    gridEl.style.gridTemplateColumns = `${main}fr ${side}fr`;
+
+    const thumbs = panes.filter((p) => Number(p.dataset.account) !== focusId);
+    const thumbRows = Math.max(1, thumbs.length);
+    gridEl.style.gridTemplateRows = `repeat(${thumbRows}, minmax(0, 1fr))`;
+
+    const focusPane = panes.find((p) => Number(p.dataset.account) === focusId);
+    if (focusPane) {
+      focusPane.style.gridColumn = '1';
+      focusPane.style.gridRow = `1 / ${thumbRows + 1}`;
+    }
+    thumbs.forEach((pane, i) => {
+      pane.style.gridColumn = '2';
+      pane.style.gridRow = String(i + 1);
+    });
+  } else if (mode === 'focus-bottom') {
+    const main = splits.focusMain;
+    const side = Math.max(0.12, 1 - main);
+    gridEl.style.gridTemplateRows = `${main}fr ${side}fr`;
+
+    const thumbs = panes.filter((p) => Number(p.dataset.account) !== focusId);
+    const thumbCols = Math.max(1, thumbs.length);
+    gridEl.style.gridTemplateColumns = `repeat(${thumbCols}, minmax(0, 1fr))`;
+
+    const focusPane = panes.find((p) => Number(p.dataset.account) === focusId);
+    if (focusPane) {
+      focusPane.style.gridColumn = `1 / ${thumbCols + 1}`;
+      focusPane.style.gridRow = '1';
+    }
+    thumbs.forEach((pane, i) => {
+      pane.style.gridColumn = String(i + 1);
+      pane.style.gridRow = '2';
+    });
+  }
+
+  updateLayoutMenuActive();
+  rebuildSplitters();
+}
+
+function updateLayoutMenuActive() {
+  if (!layoutMenu) return;
+  const mode = getLayoutMode();
+  layoutMenu.querySelectorAll('[data-layout]').forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-layout') === mode);
+  });
+}
+
+function setLayoutMenuOpen(open) {
+  if (!layoutMenu || !btnLayout) return;
+  layoutMenu.classList.toggle('open', open);
+  btnLayout.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+async function setLayoutMode(mode) {
+  const next = normalizeLayoutMode(mode);
+  config.layoutMode = next;
+  applyLayout();
+  config = await window.launcher.setConfig({ layoutMode: next });
+  setLayoutMenuOpen(false);
+}
+
+function rebuildSplitters() {
+  clearSplitters();
+
+  const ids = getOpenAccounts();
+  const count = Math.max(1, ids.length);
+  if (count <= 1) return;
+
+  const mode = getLayoutMode();
+  const rect = gridEl.getBoundingClientRect();
+  const pad = 6;
+  const gap = 6;
+
+  if (mode === 'equal') {
+    const cols = gridColsFor(count);
+    const rows = gridRowsFor(count, cols);
+    const splits = getLayoutSplits();
+    const colFr = ensureSplitArray(splits.cols, cols);
+    const rowFr = ensureSplitArray(splits.rows, rows);
+    const innerW = Math.max(1, rect.width - pad * 2);
+    const innerH = Math.max(1, rect.height - pad * 2);
+    const colSum = colFr.reduce((a, b) => a + b, 0);
+    const rowSum = rowFr.reduce((a, b) => a + b, 0);
+    const colGapTotal = gap * Math.max(0, cols - 1);
+    const rowGapTotal = gap * Math.max(0, rows - 1);
+    const usableW = Math.max(1, innerW - colGapTotal);
+    const usableH = Math.max(1, innerH - rowGapTotal);
+
+    let x = pad;
+    for (let i = 0; i < cols - 1; i++) {
+      x += (colFr[i] / colSum) * usableW;
+      const handle = document.createElement('div');
+      handle.className = 'grid-splitter col';
+      handle.style.left = `${x + gap / 2}px`;
+      handle.title = 'Arraste para redimensionar colunas';
+      handle.addEventListener('pointerdown', (e) => startEqualResize(e, 'col', i, colFr, rowFr));
+      gridEl.appendChild(handle);
+      x += gap;
+    }
+
+    let y = pad;
+    for (let i = 0; i < rows - 1; i++) {
+      y += (rowFr[i] / rowSum) * usableH;
+      const handle = document.createElement('div');
+      handle.className = 'grid-splitter row';
+      handle.style.top = `${y + gap / 2}px`;
+      handle.title = 'Arraste para redimensionar linhas';
+      handle.addEventListener('pointerdown', (e) => startEqualResize(e, 'row', i, colFr, rowFr));
+      gridEl.appendChild(handle);
+      y += gap;
+    }
+    return;
+  }
+
+  // Focus: um splitter entre principal e faixa de miniaturas
+  const splits = getLayoutSplits();
+  const main = splits.focusMain;
+  const handle = document.createElement('div');
+  handle.className = `grid-splitter focus ${mode === 'focus-right' ? 'col' : 'row'}`;
+  handle.title = 'Arraste para redimensionar o painel principal';
+
+  if (mode === 'focus-right') {
+    const innerW = Math.max(1, rect.width - pad * 2 - gap);
+    const x = pad + main * innerW + gap / 2;
+    handle.style.left = `${x}px`;
+  } else {
+    const innerH = Math.max(1, rect.height - pad * 2 - gap);
+    const y = pad + main * innerH + gap / 2;
+    handle.style.top = `${y}px`;
+  }
+
+  handle.addEventListener('pointerdown', (e) => startFocusResize(e, mode));
+  gridEl.appendChild(handle);
+}
+
+function startEqualResize(e, axis, index, colFr, rowFr) {
+  e.preventDefault();
+  e.stopPropagation();
+
+  const handle = e.currentTarget;
+  handle.classList.add('is-dragging');
+  gridEl.classList.add('is-resizing', axis === 'col' ? 'is-resizing-col' : 'is-resizing-row');
+
+  const startPos = axis === 'col' ? e.clientX : e.clientY;
+  const pad = 6;
+  const gap = 6;
+  const fr = axis === 'col' ? [...colFr] : [...rowFr];
+  const a0 = fr[index];
+  const b0 = fr[index + 1];
+  const pair = a0 + b0;
+  const rect = gridEl.getBoundingClientRect();
+  const count = fr.length;
+  const inner = axis === 'col'
+    ? Math.max(1, rect.width - pad * 2 - gap * Math.max(0, count - 1))
+    : Math.max(1, rect.height - pad * 2 - gap * Math.max(0, count - 1));
+  const sumAll = fr.reduce((a, b) => a + b, 0);
+  const pairPx = (pair / sumAll) * inner;
+
+  const onMove = (ev) => {
+    const delta = (axis === 'col' ? ev.clientX : ev.clientY) - startPos;
+    let nextA = (a0 / pair) * pairPx + delta;
+    let nextB = pairPx - nextA;
+    const minPx = MIN_SPLIT_FR * pairPx;
+    nextA = Math.min(pairPx - minPx, Math.max(minPx, nextA));
+    nextB = pairPx - nextA;
+    const [na, nb] = normalizeFrPair(nextA, nextB, MIN_SPLIT_FR);
+    fr[index] = na * pair;
+    fr[index + 1] = nb * pair;
+
+    if (axis === 'col') {
+      gridEl.style.gridTemplateColumns = frListToCss(fr);
+      scheduleSaveSplits({ cols: fr, rows: rowFr });
+    } else {
+      gridEl.style.gridTemplateRows = frListToCss(fr);
+      scheduleSaveSplits({ cols: colFr, rows: fr });
+    }
+    // Reposiciona handles sem recriar (evita perder o pointer capture)
+    repositionEqualSplitters(axis === 'col' ? fr : colFr, axis === 'col' ? rowFr : fr, handle);
+  };
+
+  const onUp = () => {
+    handle.classList.remove('is-dragging');
+    gridEl.classList.remove('is-resizing', 'is-resizing-col', 'is-resizing-row');
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    rebuildSplitters();
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+}
+
+function repositionEqualSplitters(colFr, rowFr, activeHandle) {
+  const rect = gridEl.getBoundingClientRect();
+  const pad = 6;
+  const gap = 6;
+  const cols = colFr.length;
+  const rows = rowFr.length;
+  const innerW = Math.max(1, rect.width - pad * 2);
+  const innerH = Math.max(1, rect.height - pad * 2);
+  const colSum = colFr.reduce((a, b) => a + b, 0);
+  const rowSum = rowFr.reduce((a, b) => a + b, 0);
+  const usableW = Math.max(1, innerW - gap * Math.max(0, cols - 1));
+  const usableH = Math.max(1, innerH - gap * Math.max(0, rows - 1));
+
+  const colHandles = [...gridEl.querySelectorAll('.grid-splitter.col:not(.focus)')];
+  let x = pad;
+  for (let i = 0; i < cols - 1; i++) {
+    x += (colFr[i] / colSum) * usableW;
+    if (colHandles[i] && colHandles[i] !== activeHandle) {
+      colHandles[i].style.left = `${x + gap / 2}px`;
+    } else if (colHandles[i]) {
+      colHandles[i].style.left = `${x + gap / 2}px`;
+    }
+    x += gap;
+  }
+
+  const rowHandles = [...gridEl.querySelectorAll('.grid-splitter.row:not(.focus)')];
+  let y = pad;
+  for (let i = 0; i < rows - 1; i++) {
+    y += (rowFr[i] / rowSum) * usableH;
+    if (rowHandles[i]) rowHandles[i].style.top = `${y + gap / 2}px`;
+    y += gap;
+  }
+}
+
+function startFocusResize(e, mode) {
+  e.preventDefault();
+  e.stopPropagation();
+
+  const handle = e.currentTarget;
+  handle.classList.add('is-dragging');
+  const axis = mode === 'focus-right' ? 'col' : 'row';
+  gridEl.classList.add('is-resizing', axis === 'col' ? 'is-resizing-col' : 'is-resizing-row');
+
+  const rect = gridEl.getBoundingClientRect();
+  const pad = 6;
+  const gap = 6;
+
+  const onMove = (ev) => {
+    let ratio;
+    if (mode === 'focus-right') {
+      const usable = Math.max(1, rect.width - pad * 2 - gap);
+      ratio = (ev.clientX - rect.left - pad) / usable;
+    } else {
+      const usable = Math.max(1, rect.height - pad * 2 - gap);
+      ratio = (ev.clientY - rect.top - pad) / usable;
+    }
+    const focusMain = Math.min(MAX_FOCUS_MAIN, Math.max(MIN_FOCUS_MAIN, ratio));
+    const side = Math.max(0.12, 1 - focusMain);
+
+    if (mode === 'focus-right') {
+      gridEl.style.gridTemplateColumns = `${focusMain}fr ${side}fr`;
+      handle.style.left = `${pad + focusMain * (rect.width - pad * 2 - gap) + gap / 2}px`;
+    } else {
+      gridEl.style.gridTemplateRows = `${focusMain}fr ${side}fr`;
+      handle.style.top = `${pad + focusMain * (rect.height - pad * 2 - gap) + gap / 2}px`;
+    }
+    scheduleSaveSplits({ focusMain });
+  };
+
+  const onUp = () => {
+    handle.classList.remove('is-dragging');
+    gridEl.classList.remove('is-resizing', 'is-resizing-col', 'is-resizing-row');
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    rebuildSplitters();
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
 }
 
 function accountsFromCount(count) {
@@ -78,6 +500,7 @@ const ICONS = {
   refresh: icon('<path d="M21 12a9 9 0 1 1-2.6-6.3"/><polyline points="21 3 21 9 15 9"/>'),
   popout: icon('<path d="M14 3h7v7"/><path d="M10 14L21 3"/><path d="M21 14v7H3V3h7"/>'),
   fullscreen: icon('<path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/>'),
+  promote: icon('<path d="M4 14h7v7M20 10h-7V3M14 10l7-7M10 14L3 21"/>'),
   close: icon('<path d="M18 6L6 18M6 6l12 12"/>'),
   target: icon('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>'),
   click: icon('<path d="M9 9v7a2 2 0 0 0 2 2h1"/><path d="M9 13h4"/><path d="M13 9l5 2-2.5 1.2L17 17l-2 .5-1.3-3.8L11 15V5a2 2 0 0 1 2-2h0a2 2 0 0 1 2 2v4"/>'),
@@ -236,37 +659,63 @@ function startRename(titleEl, accountId) {
   input.addEventListener('blur', () => finish(true));
 }
 
-function sendClick(webview, xRatio, yRatio) {
-  if (!webview || typeof webview.sendInputEvent !== 'function') return false;
-  if (!webview.src) return false;
+/**
+ * Clique sem roubar foco das outras abas.
+ * Não usamos sendInputEvent: no Chromium, mouseDown ativa a webview
+ * e tira o foco de quem o usuário está usando.
+ */
+async function sendClick(webview, xRatio, yRatio) {
+  if (!webview || !webview.src) return false;
+  if (typeof webview.executeJavaScript !== 'function') return false;
 
-  const width = webview.clientWidth || 0;
-  const height = webview.clientHeight || 0;
-  if (width < 2 || height < 2) return false;
-
-  const x = Math.max(0, Math.min(width - 1, Math.round(xRatio * width)));
-  const y = Math.max(0, Math.min(height - 1, Math.round(yRatio * height)));
+  const xr = Number(xRatio);
+  const yr = Number(yRatio);
+  if (!Number.isFinite(xr) || !Number.isFinite(yr)) return false;
 
   try {
-    webview.focus();
-    webview.sendInputEvent({ type: 'mouseMove', x, y, modifiers: [] });
-    webview.sendInputEvent({
-      type: 'mouseDown',
-      x,
-      y,
-      button: 'left',
-      clickCount: 1,
-      modifiers: [],
-    });
-    webview.sendInputEvent({
-      type: 'mouseUp',
-      x,
-      y,
-      button: 'left',
-      clickCount: 1,
-      modifiers: [],
-    });
-    return true;
+    const ok = await webview.executeJavaScript(
+      `(() => {
+        const x = Math.max(0, Math.min(window.innerWidth - 1, Math.round(${xr} * window.innerWidth)));
+        const y = Math.max(0, Math.min(window.innerHeight - 1, Math.round(${yr} * window.innerHeight)));
+        const el = document.elementFromPoint(x, y) || document.body;
+        if (!el) return false;
+
+        const base = {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          view: window,
+          clientX: x,
+          clientY: y,
+          screenX: (window.screenX || 0) + x,
+          screenY: (window.screenY || 0) + y,
+          button: 0,
+          detail: 1,
+          pointerId: 1,
+          pointerType: 'mouse',
+          isPrimary: true,
+        };
+        const down = Object.assign({}, base, { buttons: 1 });
+        const up = Object.assign({}, base, { buttons: 0 });
+
+        const fire = (target) => {
+          for (const [Ctor, type, init] of [
+            [PointerEvent, 'pointerdown', down],
+            [MouseEvent, 'mousedown', down],
+            [PointerEvent, 'pointerup', up],
+            [MouseEvent, 'mouseup', up],
+            [MouseEvent, 'click', up],
+          ]) {
+            try { target.dispatchEvent(new Ctor(type, init)); } catch (_) {}
+          }
+        };
+
+        fire(el);
+        return true;
+      })();`,
+      true
+    );
+    return !!ok;
   } catch (_) {
     return false;
   }
@@ -308,9 +757,11 @@ function createPane(accountId) {
   const btnZoomIn = mkBtn('Aumentar zoom (Ctrl++)', '<span class="zoom-glyph">+</span>');
   const btnPop = mkBtn('Abrir em janela', ICONS.popout);
   const btnFs = mkBtn('Tela cheia da conta', ICONS.fullscreen);
+  const btnPromote = mkBtn('Tornar principal', ICONS.promote, 'btn-promote');
+  btnPromote.setAttribute('data-keep-thumb', '1');
   const btnClose = mkBtn('Fechar página', ICONS.close, 'danger');
 
-  actions.append(btnBack, btnRefresh, btnZoomOut, btnZoomLabel, btnZoomIn, btnPop, btnFs, btnClose);
+  actions.append(btnBack, btnRefresh, btnZoomOut, btnZoomLabel, btnZoomIn, btnPop, btnFs, btnPromote, btnClose);
   bar.append(title, actions);
 
   // --- URL própria da conta ---
@@ -391,6 +842,7 @@ function createPane(accountId) {
   body.append(empty, webview, marker, overlay);
 
   let autoTimer = null;
+  let autoGen = 0;
   let picking = false;
   let clickCfg = getAutoClickConfig(accountId);
   let zoomFactor = getZoomFactor(accountId);
@@ -425,6 +877,17 @@ function createPane(accountId) {
 
   pane.addEventListener('pointerdown', () => {
     lastFocusedAccountId = accountId;
+  });
+
+  pane.addEventListener('click', (e) => {
+    if (!pane.classList.contains('is-thumb')) return;
+    if (e.target.closest('button, input, a, .pane-title-input')) return;
+    setFocusAccount(accountId);
+  });
+
+  btnPromote.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setFocusAccount(accountId);
   });
 
   webview.addEventListener('focus', () => {
@@ -463,15 +926,18 @@ function createPane(accountId) {
     flash.addEventListener('animationend', () => flash.remove());
   };
 
-  const doClick = () => {
+  const doClick = async () => {
     clickCfg = getAutoClickConfig(accountId);
     if (!clickCfg.hasPoint) return false;
-    const ok = sendClick(webview, clickCfg.x, clickCfg.y);
+    // Garante que o clique vai só para ESTA webview desta conta
+    if (!webview.isConnected || pane._webview !== webview) return false;
+    const ok = await sendClick(webview, clickCfg.x, clickCfg.y);
     if (ok) flashAt(clickCfg.x, clickCfg.y);
     return ok;
   };
 
   const stopAutoClick = () => {
+    autoGen += 1;
     if (autoTimer) {
       clearInterval(autoTimer);
       autoTimer = null;
@@ -491,10 +957,19 @@ function createPane(accountId) {
     }
 
     stopAutoClick();
-    doClick();
-    autoTimer = setInterval(() => {
-      if (!doClick()) stopAutoClick();
-    }, clickCfg.intervalMs);
+    const gen = autoGen;
+    const intervalMs = clickCfg.intervalMs;
+
+    const tick = () => {
+      if (gen !== autoGen) return;
+      void doClick().then((ok) => {
+        if (gen !== autoGen) return;
+        if (!ok) stopAutoClick();
+      });
+    };
+
+    tick();
+    autoTimer = setInterval(tick, intervalMs);
     updateAutoButton();
   };
 
@@ -553,7 +1028,7 @@ function createPane(accountId) {
       alert('Defina o ponto de clique nesta conta primeiro.');
       return;
     }
-    doClick();
+    void doClick();
   });
 
   btnAuto.addEventListener('click', () => {
@@ -651,7 +1126,7 @@ function createPane(accountId) {
     if (remaining.length === 0) {
       syncGrid(nextIds);
     } else {
-      gridEl.dataset.cols = String(gridColsFor(nextIds.length));
+      applyLayout();
     }
   });
 
@@ -708,7 +1183,6 @@ function syncGrid(accountIdsOrCount) {
       : getOpenAccounts();
 
   const ids = desired.length > 0 ? desired : [1];
-  gridEl.dataset.cols = String(gridColsFor(ids.length));
 
   const desiredSet = new Set(ids);
   const existing = [...gridEl.querySelectorAll('.pane')];
@@ -728,6 +1202,8 @@ function syncGrid(accountIdsOrCount) {
       gridEl.appendChild(createPane(id));
     }
   }
+
+  applyLayout();
 }
 
 function rebuildGrid(accountIdsOrCount) {
@@ -757,6 +1233,27 @@ function enterAll() {
   window.launcher.setConfig({ lastUrl: url, accountUrls }).then((next) => {
     config = next;
   });
+}
+
+async function addTab() {
+  const open = getOpenAccounts();
+  const used = new Set(open);
+  let nextId = 1;
+  while (used.has(nextId)) nextId += 1;
+
+  const openAccounts = [...open, nextId];
+  config = await window.launcher.setConfig({
+    openAccounts,
+    accountCount: openAccounts.length,
+    focusAccountId: nextId,
+  });
+
+  syncGrid(openAccounts);
+
+  const pane = gridEl.querySelector(`.pane[data-account="${nextId}"]`);
+  if (pane?._urlInput) {
+    pane._urlInput.focus();
+  }
 }
 
 function refreshAll() {
@@ -810,6 +1307,10 @@ async function init() {
   if (!config.zoomFactors) config.zoomFactors = {};
   if (!config.accountUrls) config.accountUrls = {};
   if (!Array.isArray(config.openAccounts)) config.openAccounts = [];
+  config.layoutMode = normalizeLayoutMode(config.layoutMode);
+  if (!config.layoutSplits || typeof config.layoutSplits !== 'object') {
+    config.layoutSplits = { cols: [], rows: [], focusMain: 0.72 };
+  }
   urlInput.value = config.lastUrl || '';
 
   if (config.clearSessionOnStart) {
@@ -819,17 +1320,38 @@ async function init() {
   rebuildGrid(getOpenAccounts());
 
   btnEnterAll.addEventListener('click', enterAll);
+  btnAddTab.addEventListener('click', addTab);
   btnRefreshAll.addEventListener('click', refreshAll);
   btnClearAll.addEventListener('click', clearAllSessions);
   btnSettings.addEventListener('click', openSettings);
 
-  btnLayout.addEventListener('click', async () => {
-    const currentCount = getOpenAccounts().length || config.accountCount;
-    const idx = LAYOUT_CYCLE.indexOf(currentCount);
-    const next = LAYOUT_CYCLE[(idx >= 0 ? idx + 1 : 0) % LAYOUT_CYCLE.length];
-    const openAccounts = accountsFromCount(next);
-    config = await window.launcher.setConfig({ accountCount: next, openAccounts });
-    syncGrid(openAccounts);
+  btnLayout.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setLayoutMenuOpen(!layoutMenu.classList.contains('open'));
+  });
+
+  layoutMenu.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-layout]');
+    if (!btn) return;
+    setLayoutMode(btn.getAttribute('data-layout'));
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!layoutMenu.classList.contains('open')) return;
+    if (e.target.closest('#layoutMenu, #btnLayout')) return;
+    setLayoutMenuOpen(false);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && layoutMenu.classList.contains('open')) {
+      setLayoutMenuOpen(false);
+    }
+  });
+
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => rebuildSplitters(), 80);
   });
 
   urlInput.addEventListener('keydown', (e) => {

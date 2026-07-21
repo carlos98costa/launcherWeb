@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session } = require('electron');
+const { app, BrowserWindow, ipcMain, session, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -17,12 +17,30 @@ const DEFAULT_CONFIG = {
   accountUrls: {},
   // IDs das abas abertas (ex.: [1,2,4]). Vazio = 1..accountCount
   openAccounts: [],
+  // equal | focus-right | focus-bottom
+  layoutMode: 'equal',
+  // Conta em destaque no modo focus (null = primeira aberta)
+  focusAccountId: null,
+  // Frações das colunas/linhas no modo equal, e proporção do painel principal no focus
+  layoutSplits: {
+    cols: [],
+    rows: [],
+    focusMain: 0.72,
+  },
 };
 
 function loadConfig() {
   try {
     if (fs.existsSync(CONFIG_PATH)) {
-      return { ...DEFAULT_CONFIG, ...JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) };
+      const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+      return {
+        ...DEFAULT_CONFIG,
+        ...raw,
+        layoutSplits: {
+          ...DEFAULT_CONFIG.layoutSplits,
+          ...(raw.layoutSplits && typeof raw.layoutSplits === 'object' ? raw.layoutSplits : {}),
+        },
+      };
     }
   } catch (_) {}
   return { ...DEFAULT_CONFIG };
@@ -141,6 +159,84 @@ app.on('window-all-closed', () => {
 ipcMain.handle('config:get', () => loadConfig());
 
 ipcMain.handle('config:set', (_e, partial) => saveConfig(partial));
+
+/**
+ * Fallback de clique “real”. mouseDown do Chromium foca a webview —
+ * por isso restauramos o foco anterior logo em seguida.
+ */
+ipcMain.handle('webview:sendClick', (_e, webContentsId, x, y, restore = {}) => {
+  const wc = webContents.fromId(Number(webContentsId));
+  if (!wc || wc.isDestroyed()) return false;
+  if (wc.getType() !== 'webview') return false;
+
+  const px = Math.round(Number(x));
+  const py = Math.round(Number(y));
+  if (!Number.isFinite(px) || !Number.isFinite(py) || px < 0 || py < 0) return false;
+
+  let previous = null;
+  if (restore?.restoreId != null) {
+    previous = webContents.fromId(Number(restore.restoreId));
+    if (previous?.isDestroyed()) previous = null;
+  }
+  if (!previous && !restore?.restoreHost) {
+    for (const candidate of webContents.getAllWebContents()) {
+      if (candidate.isDestroyed() || candidate === wc) continue;
+      try {
+        if (candidate.isFocused()) {
+          previous = candidate;
+          break;
+        }
+      } catch (_) {}
+    }
+  }
+  const restoreHost =
+    !!restore?.restoreHost ||
+    (!previous &&
+      !!mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.webContents.isFocused());
+
+  try {
+    wc.sendInputEvent({ type: 'mouseMove', x: px, y: py, modifiers: [] });
+    wc.sendInputEvent({
+      type: 'mouseDown',
+      x: px,
+      y: py,
+      button: 'left',
+      clickCount: 1,
+      modifiers: [],
+    });
+    wc.sendInputEvent({
+      type: 'mouseUp',
+      x: px,
+      y: py,
+      button: 'left',
+      clickCount: 1,
+      modifiers: [],
+    });
+  } catch (_) {
+    return false;
+  }
+
+  const doRestore = () => {
+    try {
+      if (previous && !previous.isDestroyed() && previous !== wc) {
+        previous.focus();
+        return;
+      }
+      if (restoreHost && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.focus();
+      }
+    } catch (_) {}
+  };
+
+  setImmediate(doRestore);
+  setTimeout(doRestore, 0);
+  setTimeout(doRestore, 16);
+  setTimeout(doRestore, 50);
+
+  return true;
+});
 
 ipcMain.handle('session:clearAccount', async (_e, accountId) => {
   const partition = `persist:account-${accountId}`;
