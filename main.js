@@ -70,7 +70,19 @@ const WINDOW_PREFS = {
   nodeIntegration: false,
   webviewTag: true,
   sandbox: false,
+  // Mantém timers/JS ativos com a janela minimizada ou em segundo plano
+  backgroundThrottling: false,
 };
+
+/** Desliga o “congelamento” do Chromium em janelas oculta/minimizadas. */
+function keepContentsAlive(contents) {
+  if (!contents || contents.isDestroyed()) return;
+  try {
+    if (typeof contents.setBackgroundThrottling === 'function') {
+      contents.setBackgroundThrottling(false);
+    }
+  } catch (_) {}
+}
 
 function bindZoomShortcuts(win) {
   win.webContents.on('before-input-event', (event, input) => {
@@ -134,6 +146,7 @@ function createPopoutWindow(accountId) {
 
   win.loadFile('popout.html', { query: { account: String(id) } });
   win.setMenuBarVisibility(false);
+  keepContentsAlive(win.webContents);
   bindZoomShortcuts(win);
 
   win.on('close', (e) => {
@@ -226,6 +239,7 @@ function createWindow() {
 
   mainWindow.loadFile('index.html');
   mainWindow.setMenuBarVisibility(false);
+  keepContentsAlive(mainWindow.webContents);
   bindZoomShortcuts(mainWindow);
 
   mainWindow.on('closed', () => {
@@ -233,6 +247,11 @@ function createWindow() {
     mainWindow = null;
   });
 }
+
+// Antes do ready: evita que o Chromium pause timers/jogos com janela minimizada
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
 
 app.whenReady().then(() => {
   // Bloqueia algumas coisas pesadas de navegador (não essenciais para jogos web)
@@ -243,6 +262,8 @@ app.whenReady().then(() => {
 
   // Zoom nas páginas das contas (foco dentro da webview), como no Chrome
   app.on('web-contents-created', (_event, contents) => {
+    keepContentsAlive(contents);
+
     if (contents.getType() !== 'webview') return;
 
     contents.on('before-input-event', (event, input) => {

@@ -9,6 +9,20 @@ npm install
 npm start
 ```
 
+## Gerar executável (Windows)
+
+```bash
+npm run build
+```
+
+Os arquivos saem em `dist/`:
+
+| Arquivo | Uso |
+|---------|-----|
+| `GameWebLauncher-Portable-1.0.0.exe` | Portátil — rode sem instalar |
+| `Game Web Launcher Setup 1.0.0.exe` | Instalador com atalhos |
+| `win-unpacked/Game Web Launcher.exe` | Pasta descompactada do app |
+
 1. Cole a URL do jogo na barra.
 2. Em **Configurações** (engrenagem), defina quantas contas (1–9).
 3. Clique em **Entrar em todas** — a página abre em todas as guias da grade.

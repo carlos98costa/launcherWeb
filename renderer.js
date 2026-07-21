@@ -934,7 +934,7 @@ function createPane(accountId, options = {}) {
   webview.style.display = 'none';
   webview.setAttribute(
     'webpreferences',
-    'contextIsolation=yes, javascript=yes, images=yes, webgl=yes, plugins=no'
+    'contextIsolation=yes, javascript=yes, images=yes, webgl=yes, plugins=no, backgroundThrottling=no'
   );
 
   const marker = document.createElement('div');
