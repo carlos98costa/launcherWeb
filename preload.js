@@ -4,6 +4,9 @@ contextBridge.exposeInMainWorld('launcher', {
   getConfig: () => ipcRenderer.invoke('config:get'),
   setConfig: (partial) => ipcRenderer.invoke('config:set', partial),
   getJustPokedexScript: () => ipcRenderer.invoke('extensions:getJustPokedex'),
+  getSampleToolsBundle: () => ipcRenderer.invoke('extensions:getSampleToolsBundle'),
+  getGuestPreloadUrl: () => ipcRenderer.invoke('extensions:getGuestPreloadUrl'),
+  invalidateScriptCache: () => ipcRenderer.invoke('extensions:invalidateScriptCache'),
   clearAccount: (accountId) => ipcRenderer.invoke('session:clearAccount', accountId),
   clearAll: (count) => ipcRenderer.invoke('session:clearAll', count),
   sendWebviewClick: (webContentsId, x, y, restore) =>

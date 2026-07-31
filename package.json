@@ -16,19 +16,21 @@
     "electron-builder": "^26.0.12"
   },
   "build": {
-    "appId": "com.launcherweb.game",
-    "productName": "Game Web Launcher",
+    "appId": "com.sampletools.launcher",
+    "productName": "SampleTools",
     "directories": {
       "output": "dist"
     },
     "files": [
       "main.js",
       "preload.js",
+      "guest-preload.js",
       "renderer.js",
       "index.html",
       "popout.html",
       "styles.css",
-      "extensaoExemplo/JustPokedex.js"
+      "extensaoExemplo/JustPokedex.js",
+      "extensaoExemplo2/piw-qol.user.js"
     ],
     "win": {
       "target": [
@@ -47,10 +49,10 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Sample Launcher"
+      "shortcutName": "SampleTools"
     },
     "portable": {
-      "artifactName": "SampleLauncher-Portable-${version}.${ext}"
+      "artifactName": "SampleTools-Portable-${version}.${ext}"
     }
   }
 }

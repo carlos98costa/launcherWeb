@@ -911,6 +911,20 @@
         .hunt-sell-row[hidden] { display: none !important; }
         .hunt-sell-row input[type="number"] { width: 100%; box-sizing: border-box; background: #0c161f; color: #e2e8f0; border: 1px solid #273f52; border-radius: 4px; padding: 5px; }
         .hunt-sell-row.protected { opacity: 0.45; }
+        .hunt-pokemon-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+        .hunt-quality-filters { display: flex; flex-wrap: wrap; gap: 5px; width: 100%; margin-top: 2px; }
+        .hunt-quality-chip {
+            appearance: none; background: transparent; color: var(--hq-color, #a0aec0);
+            border: 1px solid var(--hq-color, #273f52); border-radius: 999px;
+            padding: 4px 9px; font-size: 11px; font-weight: 700; line-height: 1.2;
+            cursor: pointer; transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+        }
+        .hunt-quality-chip:hover { background: color-mix(in srgb, var(--hq-color, #a0aec0) 18%, transparent); }
+        .hunt-quality-chip.active {
+            background: var(--hq-color, #63b3ed); color: #0b1220;
+            box-shadow: 0 0 0 1px color-mix(in srgb, var(--hq-color, #63b3ed) 45%, transparent);
+        }
+        .hunt-sell-row .hq-label { font-weight: 700; }
 
         .sell-confirm-backdrop { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); z-index: 10150; display: flex; align-items: center; justify-content: center; }
         .sell-confirm-modal { background: #0c161f; border: 1px solid #273f52; border-radius: 8px; padding: 0; color: #e2e8f0; width: 320px; box-shadow: 0 12px 32px rgba(0,0,0,0.8); overflow: hidden; }
@@ -934,70 +948,8 @@
         .dex-ft-label input { cursor: pointer; }
         .dex-cell.dex-hidden { display: none !important; }
 
-        /* Hunt Analyzer Compact Mode */
-        .ha-window.ha-compact {
-            width: 320px; min-width: 300px; max-width: 90vw;
-            min-height: 360px; max-height: 90vh;
-            box-sizing: border-box !important; resize: both !important;
-            overflow: auto !important; border-radius: 12px !important;
-        }
-        .ha-window:not(.ha-compare-modal) { opacity: 1 !important; }
-        .ha-window.ha-compact .ha-grid { grid-template-columns: repeat(2, 1fr) !important; gap: 4px !important; }
-        .ha-window.ha-compact .ha-card { padding: 4px 8px !important; flex-direction: row !important; align-items: center !important; justify-content: flex-start !important; gap: 8px !important; }
-        .ha-window.ha-compact .ha-card small { display: none !important; }
-        .ha-window.ha-compact .ha-card-ico { font-size: 16px !important; margin: 0 !important; }
-        .ha-window.ha-compact .ha-card b { font-size: 14px !important; }
-        .ha-window.ha-compact .ha-balance { font-size: 14px !important; padding: 4px !important; flex-direction: row !important; justify-content: space-between !important; }
-        .ha-window.ha-compact .ha-balance span { display: none !important; }
-        .ha-window.ha-compact .ha-balance::before { content: 'Balance'; font-weight: bold; }
-        .ha-window.ha-compact .ha-rates { display: flex !important; flex-direction: column !important; align-items: stretch !important; gap: 4px !important; padding: 4px !important; font-size: 11px !important; }
-        .ha-window.ha-compact .ha-rates span { width: 100% !important; text-align: center !important; margin: 0 !important; }
-        .ha-window.ha-compact .ha-drops-head, .ha-window.ha-compact .ha-note { display: none !important; }
-        .ha-window.ha-compact .ha-clog-btn { display: none !important; }
-        .ha-window.ha-compact .ha-drops { display: none !important; }
-        .ha-window.ha-compact .ha-drops.show-drops {
-            display: flex !important; max-height: none !important; min-height: 80px !important;
-            overflow-y: auto !important; padding: 6px !important; flex: 1 1 auto !important;
-            border-radius: 8px !important;
-        }
+        /* Hunt Analyzer: mods desativados — usa o painel nativo do jogo */
         
-        /* Hunt Analyzer Custom UI */
-        .ha-script-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin: 0; padding: 8px; border-bottom: 1px solid #1b3040; }
-        .ha-sbtn { background: #1a2d3a; color: #a0aec0; border: 1px solid #273f52; border-radius: 6px; padding: 6px 4px; font-size: 11px; cursor: pointer; transition: all 0.15s ease; text-align: center; font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 4px; }
-        .ha-sbtn:hover { background: #3182ce; color: #fff; border-color: #3182ce; }
-        .ha-catch-stats { display: block; width: 100%; text-align: center; margin-top: 4px; }
-        .ha-catch-stats.hidden { display: none !important; }
-        .ha-rates { flex-wrap: wrap !important; }
-
-        /* Compare Modal */
-        .ha-compare-backdrop { position: fixed; inset: 0; z-index: 10100; pointer-events: none; }
-        .ha-compare-modal {
-            pointer-events: auto; position: fixed !important; left: 50%; top: 50%;
-            transform: translate(-50%, -50%); width: min(580px, 92vw);
-            min-width: 360px; min-height: 420px; max-width: 94vw; max-height: 90vh;
-            overflow: auto !important; resize: both; border-radius: 14px !important;
-            border: 1px solid #315269 !important; background: #0b151e !important;
-            box-shadow: 0 20px 55px rgba(0,0,0,.82) !important; padding-bottom: 12px;
-        }
-        .ha-compare-modal .ha-title { position: sticky; top: 0; z-index: 2; background: #12222e; padding: 11px 13px; }
-        .ha-compare-modal .ha-title { display: flex !important; align-items: center; gap: 8px; }
-        .ha-compare-modal .ha-title > span { flex: 1 1 auto; min-width: 0; }
-        .ha-compare-modal .ha-x {
-            position: static !important; inset: auto !important; flex: 0 0 auto;
-            width: 30px !important; height: 30px !important; margin: 0 !important;
-        }
-        .ha-compare-table { width: 100%; min-width: 500px; border-collapse: separate; border-spacing: 0 5px; font-size: 13px; }
-        .ha-compare-table th { text-align: center; padding: 8px; color: #91a7b8; font-weight: 600; }
-        .ha-compare-table td { padding: 9px; background:#101f2a; text-align: center; font-weight: bold; }
-        .ha-compare-table td:first-child { border-radius: 7px 0 0 7px; }
-        .ha-compare-table td:last-child { border-radius: 0 7px 7px 0; }
-        .ha-compare-table tr:nth-child(even) { background-color: transparent; }
-        .ha-compare-table td:first-child { text-align: left; font-weight: normal; color: #a0aec0; }
-        .ha-compare-winner { color: #48bb78 !important; }
-        .ha-compare-loser { color: #f56565 !important; }
-        .ha-compare-modal .ha-title { cursor: grab; user-select: none; }
-        .ha-compare-modal .ha-title:active { cursor: grabbing; }
-
         /* Inventário não bloqueante e redimensionável */
         .script-inventory-backdrop {
             background: transparent !important; backdrop-filter: none !important;
@@ -2689,19 +2641,40 @@
         }
     }
 
+    const HUNT_QUALITY_TIERS = [
+        { id: 'fraca', label: 'Fraca', color: '#9aa0a6', max: 1.0 },
+        { id: 'comum', label: 'Comum', color: '#7dce6a', max: 1.1 },
+        { id: 'incomum', label: 'Incomum', color: '#5ed7b9', max: 1.3 },
+        { id: 'rara', label: 'Rara', color: '#b388ff', max: 1.5 },
+        { id: 'epica', label: 'Épica', color: '#f1c644', max: 1.7 },
+        { id: 'lendaria', label: 'Lendária', color: '#ff9800', max: 2.0 },
+        { id: 'mitica', label: 'Mítica', color: '#ff6680', max: 3.0 },
+        { id: 'ancia', label: 'Anciã', color: '#c4a484', max: 4.0 },
+        { id: 'divina', label: 'Divina', color: '#f5f5f5', max: Infinity }
+    ];
+
+    function getHuntQualityTier(quality) {
+        const value = Number(quality);
+        if (!Number.isFinite(value)) return HUNT_QUALITY_TIERS[1];
+        return HUNT_QUALITY_TIERS.find(tier => value < tier.max) || HUNT_QUALITY_TIERS[HUNT_QUALITY_TIERS.length - 1];
+    }
+
     async function showHuntPokemonSellWindow() {
         document.querySelector('.hunt-sell-backdrop')?.remove();
         const backdrop = document.createElement('div');
         backdrop.className = 'sell-confirm-backdrop hunt-sell-backdrop';
+        const qualityChipsHtml = HUNT_QUALITY_TIERS.map(tier => (
+            `<button class="hunt-quality-chip" type="button" data-quality-tier="${tier.id}" style="--hq-color:${tier.color};">${tier.label}</button>`
+        )).join('');
         backdrop.innerHTML = `
-            <div class="sell-confirm-modal" style="width:500px; max-width:94vw;">
+            <div class="sell-confirm-modal" style="width:560px; max-width:94vw;">
                 <div class="sell-confirm-title">
                     <span>🐾 Vender Pokémon</span>
                     <button class="hunt-items-open mk-bulk-btn" type="button" style="margin-left:auto;">🎒 Itens</button>
                     <button class="hunt-sell-close" type="button" style="margin-left:auto;background:none;border:0;color:#a0aec0;font-size:20px;cursor:pointer;">×</button>
                 </div>
                 <div class="sell-confirm-body">
-                    <div class="hunt-pokemon-filters" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                    <div class="hunt-pokemon-filters">
                         <input class="hunt-pokemon-search" type="search" placeholder="Buscar Pokémon..." style="min-width:140px;flex:1;background:#0c161f;color:#e2e8f0;border:1px solid #273f52;border-radius:5px;padding:6px 8px;">
                         <select class="hunt-pokemon-shiny-filter" style="background:#0c161f;color:#e2e8f0;border:1px solid #273f52;border-radius:5px;padding:6px;">
                             <option value="">Todos</option>
@@ -2710,8 +2683,7 @@
                         </select>
                         <input class="hunt-pokemon-iv-min-filter" type="number" min="0" max="192" placeholder="IV mín." style="width:72px;background:#0c161f;color:#e2e8f0;border:1px solid #273f52;border-radius:5px;padding:6px;">
                         <input class="hunt-pokemon-iv-max-filter" type="number" min="0" max="192" placeholder="IV máx." style="width:72px;background:#0c161f;color:#e2e8f0;border:1px solid #273f52;border-radius:5px;padding:6px;">
-                        <input class="hunt-pokemon-quality-min-filter" type="number" min="0" step="0.01" placeholder="Qual. mín." style="width:82px;background:#0c161f;color:#e2e8f0;border:1px solid #273f52;border-radius:5px;padding:6px;">
-                        <input class="hunt-pokemon-quality-max-filter" type="number" min="0" step="0.01" placeholder="Qual. máx." style="width:82px;background:#0c161f;color:#e2e8f0;border:1px solid #273f52;border-radius:5px;padding:6px;">
+                        <div class="hunt-quality-filters">${qualityChipsHtml}</div>
                     </div>
                     <div class="hunt-sell-status" style="color:#a0aec0;text-align:center;padding:8px;">Carregando Pokémon...</div>
                     <div class="hunt-sell-list"></div>
@@ -2741,8 +2713,7 @@
         const shinyFilter = backdrop.querySelector('.hunt-pokemon-shiny-filter');
         const ivMinFilter = backdrop.querySelector('.hunt-pokemon-iv-min-filter');
         const ivMaxFilter = backdrop.querySelector('.hunt-pokemon-iv-max-filter');
-        const qualityMinFilter = backdrop.querySelector('.hunt-pokemon-quality-min-filter');
-        const qualityMaxFilter = backdrop.querySelector('.hunt-pokemon-quality-max-filter');
+        const qualityChips = Array.from(backdrop.querySelectorAll('.hunt-quality-chip'));
         const selectAll = backdrop.querySelector('.hunt-pokemon-select-all');
 
         try {
@@ -2763,6 +2734,7 @@
             footer.style.display = 'flex';
             sellable.forEach(poke => {
                 const protectedPoke = Boolean(poke.locked || poke.shiny || poke.market || poke.listed);
+                const qualityTier = getHuntQualityTier(poke.quality);
                 const row = document.createElement('label');
                 row.className = `hunt-sell-row${protectedPoke ? ' protected' : ''}`;
                 row.style.gridTemplateColumns = 'auto 1fr auto';
@@ -2770,6 +2742,7 @@
                 row.dataset.shiny = poke.shiny ? 'true' : 'false';
                 row.dataset.iv = String(Number(poke.ivTotal) || 0);
                 row.dataset.quality = String(Number(poke.quality) || 0);
+                row.dataset.qualityTier = qualityTier.id;
 
                 const checkbox = document.createElement('input');
                 checkbox.type = 'checkbox';
@@ -2783,8 +2756,8 @@
                     poke.locked ? '🔒' : '',
                     (poke.market || poke.listed) ? '🏷️' : ''
                 ].filter(Boolean).join(' ');
-                const quality = Number.isFinite(Number(poke.quality)) ? Number(poke.quality).toFixed(2) : '—';
-                name.textContent = `${poke.name || `Pokémon ${poke.speciesId}`} · IV ${poke.ivTotal ?? '—'} · Qualidade ${quality} ${flags}`;
+                const qualityValue = Number.isFinite(Number(poke.quality)) ? Number(poke.quality).toFixed(2) : '—';
+                name.innerHTML = `${escapeHTML(poke.name || `Pokémon ${poke.speciesId}`)} · IV ${escapeHTML(String(poke.ivTotal ?? '—'))} · <span class="hq-label" style="color:${qualityTier.color};">${escapeHTML(qualityTier.label)}</span> ${escapeHTML(qualityValue)} ${flags}`;
 
                 const value = document.createElement('strong');
                 value.textContent = `💲${Number(poke.sellValue).toLocaleString('pt-BR')}`;
@@ -2803,30 +2776,38 @@
                 selectAll.textContent = allVisibleSelected ? 'Desmarcar visíveis' : 'Marcar tudo';
                 status.textContent = `${visibleRows.length.toLocaleString('pt-BR')} Pokémon exibido(s) · Saldo: 💲${Number(shopData.gold || 0).toLocaleString('pt-BR')} · Selecionado: 💲${total.toLocaleString('pt-BR')}`;
             };
+            const getActiveQualityTiers = () => qualityChips
+                .filter(chip => chip.classList.contains('active'))
+                .map(chip => chip.dataset.qualityTier);
             const applyPokemonFilters = () => {
                 const query = pokeSearch.value.trim().toLocaleLowerCase();
                 const minIv = ivMinFilter.value === '' ? null : Number(ivMinFilter.value);
                 const maxIv = ivMaxFilter.value === '' ? null : Number(ivMaxFilter.value);
-                const minQuality = qualityMinFilter.value === '' ? null : Number(qualityMinFilter.value);
-                const maxQuality = qualityMaxFilter.value === '' ? null : Number(qualityMaxFilter.value);
+                const activeTiers = getActiveQualityTiers();
                 list.querySelectorAll('.hunt-sell-row').forEach(row => {
                     const shinyMatches = !shinyFilter.value
                         || (shinyFilter.value === 'shiny' && row.dataset.shiny === 'true')
                         || (shinyFilter.value === 'normal' && row.dataset.shiny !== 'true');
+                    const qualityMatches = !activeTiers.length || activeTiers.includes(row.dataset.qualityTier);
                     const show = (!query || row.dataset.searchName.includes(query))
                         && shinyMatches
+                        && qualityMatches
                         && (minIv === null || Number(row.dataset.iv) >= minIv)
-                        && (maxIv === null || Number(row.dataset.iv) <= maxIv)
-                        && (minQuality === null || Number(row.dataset.quality) >= minQuality)
-                        && (maxQuality === null || Number(row.dataset.quality) <= maxQuality);
+                        && (maxIv === null || Number(row.dataset.iv) <= maxIv);
                     row.hidden = !show;
                     if (!show) row.querySelector('input[type="checkbox"]').checked = false;
                 });
                 updateSummary();
             };
             list.addEventListener('change', updateSummary);
-            [pokeSearch, shinyFilter, ivMinFilter, ivMaxFilter, qualityMinFilter, qualityMaxFilter].forEach(control => {
+            [pokeSearch, shinyFilter, ivMinFilter, ivMaxFilter].forEach(control => {
                 control.addEventListener('input', applyPokemonFilters);
+            });
+            qualityChips.forEach(chip => {
+                chip.addEventListener('click', () => {
+                    chip.classList.toggle('active');
+                    applyPokemonFilters();
+                });
             });
             selectAll.addEventListener('click', () => {
                 const selectable = Array.from(list.querySelectorAll('.hunt-sell-row:not([hidden]) input[type="checkbox"]:not(:disabled)'));
@@ -3831,304 +3812,16 @@
 
     let huntAnalyzerRenderRefreshPending = false;
     function refreshHuntAnalyzerGameRender() {
-        if (huntAnalyzerRenderRefreshPending || document.hidden) return;
-        if (!document.querySelector('.ha-window:not(.ha-compare-modal)')) return;
-        huntAnalyzerRenderRefreshPending = true;
-        setTimeout(() => {
-            try {
-                const event = new Event('visibilitychange');
-                Object.defineProperty(event, 'piwQolRenderRefresh', { value: true });
-                document.dispatchEvent(event);
-            } finally {
-                huntAnalyzerRenderRefreshPending = false;
-            }
-        }, 80);
+        // Desativado: Hunt Analyzer volta ao comportamento padrão do jogo
     }
 
-    document.addEventListener('visibilitychange', event => {
-        if (!event.piwQolRenderRefresh && !document.hidden) refreshHuntAnalyzerGameRender();
-    });
-    window.addEventListener('focus', refreshHuntAnalyzerGameRender);
-
     function showCompareModal() {
-        const curr = currentHuntSnapshot || { defeated: 0, timeText: '0s', balance: 0, balHour: 0, xpHour: 0, killsHour: 0, xpGained: 0, locName: 'Nenhuma' };
-        const last = lastHuntSnapshot || huntHistory[0] || { defeated: 0, timeText: '0s', balance: 0, balHour: 0, xpHour: 0, killsHour: 0, xpGained: 0, locName: 'Nenhuma' };
-
-        const cmp = (a, b) => {
-            if (a > b) return ['ha-compare-winner', 'ha-compare-loser'];
-            if (b > a) return ['ha-compare-loser', 'ha-compare-winner'];
-            return ['', ''];
-        };
-
-        const formatTitle = (ts, loc) => {
-            let res = loc ? loc : 'Hunt';
-            if (ts) {
-                const d = new Date(ts);
-                res += ` (${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')})`;
-            }
-            return res;
-        };
-        const lastTitle = formatTitle(lastHuntStartTime || last.startedAt, last.locName);
-        const currTitle = formatTitle(currentHuntStartTime, curr.locName);
-
-        const [balLast, balCurr] = cmp(last.balance, curr.balance);
-        const [balhLast, balhCurr] = cmp(last.balHour, curr.balHour);
-        const [xpLast, xpCurr] = cmp(last.xpHour, curr.xpHour);
-        const [killsLast, killsCurr] = cmp(last.killsHour, curr.killsHour);
-        const [xpgLast, xpgCurr] = cmp(last.xpGained, curr.xpGained);
-
-        const formatBal = (val) => val < 0 ? `-$${formatNumber(Math.abs(val))}` : `$${formatNumber(val)}`;
-
-        const backdrop = document.createElement('div');
-        backdrop.className = 'ha-compare-backdrop';
-        backdrop.innerHTML = `
-            <div class="ha-window ha-compare-modal" style="position: relative; box-shadow: 0 12px 32px rgba(0,0,0,0.8);">
-                <div class="ha-title">
-                    <span>⚖️ Comparação de Hunts</span>
-                    <button class="ha-x ha-compare-close" aria-label="Close" type="button">×</button>
-                </div>
-                <div style="padding: 12px;">
-                    <table class="ha-compare-table">
-                        <tr><th>Métrica</th><th>${escapeHTML(lastTitle)}</th><th>${escapeHTML(currTitle)}</th></tr>
-                        <tr><td>💰 Balance Total</td><td class="${balLast}">${formatBal(last.balance)}</td><td class="${balCurr}">${formatBal(curr.balance)}</td></tr>
-                        <tr><td>📉 Balance/h</td><td class="${balhLast}">${formatBal(last.balHour)}</td><td class="${balhCurr}">${formatBal(curr.balHour)}</td></tr>
-                        <tr><td>🌟 XP Gained</td><td class="${xpgLast}">${formatNumber(last.xpGained)}</td><td class="${xpgCurr}">${formatNumber(curr.xpGained)}</td></tr>
-                        <tr><td>✨ XP/h</td><td class="${xpLast}">${formatNumber(last.xpHour)}</td><td class="${xpCurr}">${formatNumber(curr.xpHour)}</td></tr>
-                        <tr><td>⚔️ Kills/h</td><td class="${killsLast}">${formatNumber(last.killsHour)}</td><td class="${killsCurr}">${formatNumber(curr.killsHour)}</td></tr>
-                        <tr><td>⏱️ Tempo</td><td>${last.timeText}</td><td>${curr.timeText}</td></tr>
-                        <tr><td>💀 Defeated</td><td>${last.defeated}</td><td>${curr.defeated}</td></tr>
-                    </table>
-                    <div style="margin-top:12px;border-top:1px solid #263b4c;padding-top:10px;">
-                        <div style="display:flex;align-items:center;gap:8px;">
-                            <b style="color:#dce7f1;flex:1;">Histórico recente</b>
-                            <button class="ha-sbtn ha-history-clear" type="button">Limpar histórico</button>
-                        </div>
-                        <div class="ha-history-list" style="display:grid;gap:6px;margin-top:8px;max-height:150px;overflow:auto;">
-                            ${huntHistory.length ? huntHistory.slice(0, 10).map(session => `
-                                <div style="display:grid;grid-template-columns:1fr auto auto;gap:10px;background:#101d27;border-radius:6px;padding:7px 9px;color:#aebdca;font-size:12px;">
-                                    <span>${escapeHTML(session.locName || 'Hunt')}</span>
-                                    <span>${formatBal(session.balance || 0)}</span>
-                                    <span>${formatNumber(session.xpGained || 0)} XP</span>
-                                </div>
-                            `).join('') : '<span style="color:#718096;font-size:12px;">Nenhuma sessão concluída ainda.</span>'}
-                        </div>
-                    </div>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(backdrop);
-
-        backdrop.querySelector('.ha-history-clear').addEventListener('click', async () => {
-            if (!await showScriptConfirm('Apagar todo o histórico salvo do Hunt Analyzer?', {
-                title: 'Limpar histórico',
-                confirmLabel: 'Apagar'
-            })) return;
-            huntHistory = [];
-            lastHuntSnapshot = null;
-            localStorage.removeItem(STORAGE_HA_HISTORY);
-            backdrop.querySelector('.ha-history-list').innerHTML = '<span style="color:#718096;font-size:12px;">Nenhuma sessão concluída ainda.</span>';
-        });
-
-        // Arraste por ponteiro: funciona com mouse e telas sensíveis ao toque.
-        let isDragging = false, startX = 0, startY = 0, initialLeft = 0, initialTop = 0;
-        const modal = backdrop.querySelector('.ha-compare-modal');
-        const titleBar = modal.querySelector('.ha-title');
-        
-        titleBar.addEventListener('pointerdown', e => {
-            if (e.target.closest('button')) return;
-            const rect = modal.getBoundingClientRect();
-            isDragging = true;
-            startX = e.clientX;
-            startY = e.clientY;
-            initialLeft = rect.left;
-            initialTop = rect.top;
-            modal.style.left = `${rect.left}px`;
-            modal.style.top = `${rect.top}px`;
-            modal.style.transform = 'none';
-            titleBar.setPointerCapture?.(e.pointerId);
-            e.preventDefault();
-        });
-        const handlePointerMove = e => {
-            if (!isDragging) return;
-            const maxLeft = Math.max(0, window.innerWidth - modal.offsetWidth);
-            const maxTop = Math.max(0, window.innerHeight - modal.offsetHeight);
-            modal.style.left = `${Math.min(maxLeft, Math.max(0, initialLeft + e.clientX - startX))}px`;
-            modal.style.top = `${Math.min(maxTop, Math.max(0, initialTop + e.clientY - startY))}px`;
-        };
-        const handlePointerUp = () => { isDragging = false; };
-        document.addEventListener('pointermove', handlePointerMove);
-        document.addEventListener('pointerup', handlePointerUp);
-
-        backdrop.querySelector('.ha-compare-close').addEventListener('click', () => {
-            document.removeEventListener('pointermove', handlePointerMove);
-            document.removeEventListener('pointerup', handlePointerUp);
-            backdrop.remove();
-        });
+        // Desativado junto com os mods do Hunt Analyzer
     }
 
     function trackHuntAnalyzer() {
-        const haWindow = document.querySelector('.ha-window:not(.ha-compare-modal)');
-        if (!haWindow) return;
-        refreshHuntAnalyzerGameRender();
-
-        const getCardVal = (idx) => {
-            const card = haWindow.querySelectorAll('.ha-card b')[idx];
-            return card ? parseInt(card.textContent.replace(/[^0-9]/g, ''), 10) || 0 : 0;
-        };
-        const defeated = getCardVal(0);
-        const timeText = haWindow.querySelectorAll('.ha-card b')[1]?.textContent || '0s';
-        const xpGained = getCardVal(2);
-        
-        const balanceNode = haWindow.querySelector('.ha-balance b');
-        let balance = 0;
-        if (balanceNode) {
-            balance = parseInt(balanceNode.textContent.replace(/−/g, '-').replace(/[.]/g, '').replace(/[^0-9-]/g, ''), 10) || 0;
-        }
-
-        const catchCard = haWindow.querySelector('.ha-catch b');
-        const currentCatch = catchCard ? parseInt(catchCard.textContent.replace(/[^0-9]/g, ''), 10) || 0 : 0;
-        
-        let currentBalls = 0;
-        const supplyCard = haWindow.querySelector('.ha-supply small');
-        if (supplyCard) {
-            const match = supplyCard.textContent.match(/(\d+)\s+balls/);
-            if (match) currentBalls = parseInt(match[1], 10);
-        }
-
-        const locName = getCurrentHuntLocation() || currentHuntSnapshot?.locName || '';
-        const durationSeconds = parseHuntDuration(timeText);
-        const locationChanged = Boolean(
-            currentHuntSnapshot?.locName && locName && currentHuntSnapshot.locName !== locName
-        );
-        const countersReset = Boolean(
-            currentHuntSnapshot && (
-                defeated < currentHuntSnapshot.defeated ||
-                durationSeconds < (currentHuntSnapshot.durationSeconds || 0)
-            )
-        );
-        const isReset = locationChanged || countersReset;
-        
-        if (isReset) {
-            const completedSnapshot = { ...currentHuntSnapshot };
-            if (saveHuntSession(completedSnapshot, currentHuntStartTime)) {
-                lastHuntSnapshot = completedSnapshot;
-            }
-            capturesCount = 0;
-            lastCatchTimestamp = null;
-            ballsAtLastCatch = 0;
-            lastHuntStartTime = currentHuntStartTime;
-            currentHuntStartTime = Date.now();
-        }
-
-        if (!currentHuntSnapshot || isReset) {
-            capturesCount = currentCatch;
-        } else if (currentCatch > capturesCount) {
-            capturesCount = currentCatch;
-            lastCatchTimestamp = Date.now();
-            ballsAtLastCatch = currentBalls;
-        }
-
-        const ratesNode = haWindow.querySelector('.ha-rates');
-        let balHour = 0, xpHour = 0, killsHour = 0;
-        if (ratesNode) {
-            const spans = ratesNode.querySelectorAll('span:not(.ha-catch-stats)');
-            if (spans[0]) balHour = parseInt(spans[0].textContent.replace(/−/g, '-').replace(/[.]/g, '').replace(/[^0-9-]/g, ''), 10) || 0;
-            if (spans[1]) xpHour = parseInt(spans[1].textContent.replace(/[.]/g, '').replace(/[^0-9]/g, ''), 10) || 0;
-            if (spans[2]) killsHour = parseInt(spans[2].textContent.replace(/[.]/g, '').replace(/[^0-9]/g, ''), 10) || 0;
-
-            let catchStats = ratesNode.querySelector('.ha-catch-stats');
-            if (!catchStats) {
-                catchStats = document.createElement('span');
-                catchStats.className = 'ha-rate ha-catch-stats';
-                ratesNode.appendChild(catchStats);
-            }
-            if (lastCatchTimestamp) {
-                const diffMs = Date.now() - lastCatchTimestamp;
-                const diffM = Math.floor(diffMs / 60000);
-                const timeStr = diffM > 0 ? `há ${diffM}m` : 'agora';
-                const dateStr = new Date(lastCatchTimestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-                const ballsSpent = Math.max(0, ballsAtLastCatch - currentBalls);
-                const newText = `🔴 Último catch: ${dateStr} (${timeStr}) • ${ballsSpent} balls`;
-                if (catchStats.textContent !== newText) {
-                    catchStats.textContent = newText;
-                }
-                catchStats.classList.remove('hidden');
-            } else {
-                const newText = `🔴 Nenhum catch nesta hunt`;
-                if (catchStats.textContent !== newText) {
-                    catchStats.textContent = newText;
-                }
-                catchStats.classList.remove('hidden');
-            }
-        }
-
-        const snapshot = { defeated, timeText, durationSeconds, balance, balHour, xpHour, killsHour, xpGained, locName };
-        currentHuntSnapshot = snapshot;
-
-        const oldToggle = haWindow.querySelector('.ha-title .ha-btn-toggle-view');
-        if (oldToggle) oldToggle.remove();
-
-        // Apply persisted compact state on first injection
-        if (!haWindow.dataset.haInitialized) {
-            if (isHaCompact()) haWindow.classList.add('ha-compact');
-            haWindow.dataset.haInitialized = 'true';
-        }
-
-        // Apply persisted drops visibility
-        const drops = haWindow.querySelector('.ha-drops');
-        if (drops && !haWindow.dataset.haDropsInit) {
-            if (isHaDropsVisible()) drops.classList.add('show-drops');
-            haWindow.dataset.haDropsInit = 'true';
-        }
-
-        let actionArea = haWindow.querySelector('.ha-script-actions');
-        let isNewActionArea = false;
-        if (!actionArea) {
-            actionArea = document.createElement('div');
-            actionArea.className = 'ha-script-actions';
-            isNewActionArea = true;
-
-            const toggleBtn = document.createElement('button');
-            toggleBtn.className = 'ha-sbtn btn-toggle-view';
-            toggleBtn.innerHTML = haWindow.classList.contains('ha-compact') ? '⤢ Expandir' : '⤡ Reduzir';
-            toggleBtn.type = 'button';
-            toggleBtn.addEventListener('click', () => {
-                const isCompact = haWindow.classList.toggle('ha-compact');
-                toggleBtn.innerHTML = isCompact ? '⤢ Expandir' : '⤡ Reduzir';
-                setHaCompact(isCompact);
-            });
-
-            const dropBtn = document.createElement('button');
-            dropBtn.className = 'ha-sbtn btn-show-drops';
-            dropBtn.innerHTML = '📦 Drops';
-            dropBtn.type = 'button';
-            dropBtn.addEventListener('click', () => {
-                const dropsEl = haWindow.querySelector('.ha-drops');
-                if (dropsEl) {
-                    const visible = dropsEl.classList.toggle('show-drops');
-                    setHaDropsVisible(visible);
-                }
-            });
-
-            const compareBtn = document.createElement('button');
-            compareBtn.className = 'ha-sbtn btn-compare';
-            compareBtn.innerHTML = '⚖️ Comparar';
-            compareBtn.type = 'button';
-            compareBtn.addEventListener('click', showCompareModal);
-
-            actionArea.appendChild(toggleBtn);
-            actionArea.appendChild(dropBtn);
-            actionArea.appendChild(compareBtn);
-        }
-
-        // O título nativo fica sempre no topo e as ações imediatamente abaixo.
-        const haTitle = haWindow.querySelector(':scope > .ha-title, :scope > h3, :scope > .ha-head, :scope > .ha-header')
-            || haWindow.querySelector('.ha-title, h3, .ha-head, .ha-header');
-        if (haTitle) {
-            if (haTitle.nextElementSibling !== actionArea) haTitle.after(actionArea);
-        } else if (isNewActionArea) {
-            haWindow.prepend(actionArea);
-        }
+        // Desativado: não injeta Expandir/Drops/Comparar nem altera layout/backdrop
+        return;
     }
 
     function enhanceInventoryWindow() {
@@ -4223,7 +3916,9 @@
             if (document.querySelector('.mk-window') && isMarkEnhancementsActive()) injectShopEnhancements();
             if (document.querySelector('.ball-window')) injectHuntBallEnhancements(document.querySelector('.ball-window'));
             if (document.querySelector('.dex-window')) injectDexEnhancements();
-            if (document.querySelector('.ha-window:not(.ha-compare-modal)')) trackHuntAnalyzer();
+            if (document.querySelector('.ha-window:not(.ha-compare-modal)')) {
+                // Hunt Analyzer permanece nativo (sem mods do script)
+            }
             if (document.querySelector('.inv-window')) enhanceInventoryWindow();
             enhanceCaptureLog();
 
