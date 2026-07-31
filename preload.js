@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('launcher', {
   getConfig: () => ipcRenderer.invoke('config:get'),
   setConfig: (partial) => ipcRenderer.invoke('config:set', partial),
+  getJustPokedexScript: () => ipcRenderer.invoke('extensions:getJustPokedex'),
   clearAccount: (accountId) => ipcRenderer.invoke('session:clearAccount', accountId),
   clearAll: (count) => ipcRenderer.invoke('session:clearAll', count),
   sendWebviewClick: (webContentsId, x, y, restore) =>

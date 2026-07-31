@@ -27,7 +27,8 @@
       "renderer.js",
       "index.html",
       "popout.html",
-      "styles.css"
+      "styles.css",
+      "extensaoExemplo/JustPokedex.js"
     ],
     "win": {
       "target": [

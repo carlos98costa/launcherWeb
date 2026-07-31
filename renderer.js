@@ -14,11 +14,13 @@ const settingsDialog = document.getElementById('settingsDialog');
 const settingsForm = document.getElementById('settingsForm');
 const accountCountSelect = document.getElementById('accountCount');
 const clearOnStartCheck = document.getElementById('clearOnStart');
+const justPokedexCheck = document.getElementById('justPokedexEnabled');
 
 /** @type {{
  *  accountCount: number,
  *  lastUrl: string,
  *  clearSessionOnStart: boolean,
+ *  justPokedexEnabled: boolean,
  *  accountNames: Record<string, string>,
  *  autoClick: Record<string, { x: number, y: number, intervalMs: number }>,
  *  zoomFactors: Record<string, number>,
@@ -32,6 +34,7 @@ let config = {
   accountCount: 4,
   lastUrl: '',
   clearSessionOnStart: false,
+  justPokedexEnabled: true,
   accountNames: {},
   autoClick: {},
   zoomFactors: {},
@@ -63,6 +66,36 @@ function normalizeUrl(raw) {
   if (!value) return '';
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) return value;
   return `https://${value}`;
+}
+
+/** @type {string | null} */
+let justPokedexCodeCache = null;
+
+async function getJustPokedexCode() {
+  if (!config.justPokedexEnabled) return null;
+  if (justPokedexCodeCache) return justPokedexCodeCache;
+  try {
+    const res = await window.launcher.getJustPokedexScript();
+    if (res?.enabled && res.code) {
+      justPokedexCodeCache = res.code;
+      return justPokedexCodeCache;
+    }
+  } catch (err) {
+    console.warn('[launcher] Não foi possível carregar JustPokedex:', err);
+  }
+  return null;
+}
+
+async function injectJustPokedex(webview) {
+  if (!webview || !config.justPokedexEnabled) return;
+  if (typeof webview.executeJavaScript !== 'function') return;
+  try {
+    const code = await getJustPokedexCode();
+    if (!code) return;
+    await webview.executeJavaScript(code, true);
+  } catch (err) {
+    console.warn('[launcher] Falha ao injetar JustPokedex:', err);
+  }
 }
 
 function gridColsFor(count) {
@@ -1002,6 +1035,11 @@ function createPane(accountId, options = {}) {
 
   webview.addEventListener('dom-ready', () => {
     applyZoomToWebview(getZoomFactor(accountId));
+    void injectJustPokedex(webview);
+  });
+
+  webview.addEventListener('did-finish-load', () => {
+    void injectJustPokedex(webview);
   });
 
   const updateMarker = () => {
@@ -1422,6 +1460,7 @@ async function clearAllSessions() {
 function openSettings() {
   accountCountSelect.value = String(getOpenAccounts().length || config.accountCount);
   clearOnStartCheck.checked = !!config.clearSessionOnStart;
+  if (justPokedexCheck) justPokedexCheck.checked = config.justPokedexEnabled !== false;
   settingsDialog.showModal();
 }
 
@@ -1430,16 +1469,35 @@ async function applySettings(save) {
 
   const nextCount = Number(accountCountSelect.value) || 4;
   const clearOnStart = clearOnStartCheck.checked;
+  const justPokedexEnabled = justPokedexCheck ? !!justPokedexCheck.checked : true;
   const openAccounts = accountsFromCount(nextCount);
+  const pokedexChanged = justPokedexEnabled !== (config.justPokedexEnabled !== false);
 
   config = await window.launcher.setConfig({
     accountCount: nextCount,
     openAccounts,
     clearSessionOnStart: clearOnStart,
+    justPokedexEnabled,
     lastUrl: normalizeUrl(urlInput.value) || config.lastUrl,
   });
 
+  if (!justPokedexEnabled) {
+    justPokedexCodeCache = null;
+  }
+
   syncGrid(openAccounts);
+
+  // Reaplica o script (ou remove após reload) nas contas já abertas
+  if (pokedexChanged) {
+    getWebviews().forEach((wv) => {
+      if (!wv?.src) return;
+      if (justPokedexEnabled) {
+        void injectJustPokedex(wv);
+      } else if (typeof wv.reload === 'function') {
+        wv.reload();
+      }
+    });
+  }
 }
 
 function bindZoomHandlers(getPaneByWebContentsId, getTargetPane) {

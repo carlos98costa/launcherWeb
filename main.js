@@ -8,6 +8,8 @@ const DEFAULT_CONFIG = {
   accountCount: 4,
   lastUrl: 'https://poke.idleworld.online/?ref=BYZK8N6',
   clearSessionOnStart: false,
+  // Injeta JustPokédex (hover de IVs / potencial) nas páginas do jogo
+  justPokedexEnabled: true,
   accountNames: {},
   // Por conta: { x, y } em 0–1 (proporção da webview), intervalMs
   autoClick: {},
@@ -28,6 +30,33 @@ const DEFAULT_CONFIG = {
     focusMain: 0.72,
   },
 };
+
+const JUSTPOKEDEX_PATH = path.join(__dirname, 'extensaoExemplo', 'JustPokedex.js');
+/** @type {string | null} */
+let justPokedexScriptCache = null;
+
+function loadJustPokedexScript() {
+  if (justPokedexScriptCache) return justPokedexScriptCache;
+  try {
+    if (!fs.existsSync(JUSTPOKEDEX_PATH)) {
+      console.warn('[launcher] JustPokedex.js não encontrado:', JUSTPOKEDEX_PATH);
+      return null;
+    }
+    const raw = fs.readFileSync(JUSTPOKEDEX_PATH, 'utf8');
+    // Guarda contra reinjeção na mesma página (reload/dom-ready repetido)
+    justPokedexScriptCache = [
+      '(() => {',
+      '  if (window.__launcherJustPokedex) return;',
+      '  window.__launcherJustPokedex = true;',
+      raw,
+      '})();',
+    ].join('\n');
+    return justPokedexScriptCache;
+  } catch (err) {
+    console.warn('[launcher] Falha ao ler JustPokedex.js:', err);
+    return null;
+  }
+}
 
 function loadConfig() {
   try {
@@ -301,6 +330,13 @@ ipcMain.handle('config:set', (_e, partial) => {
     }
   }
   return next;
+});
+
+ipcMain.handle('extensions:getJustPokedex', () => {
+  const cfg = loadConfig();
+  if (!cfg.justPokedexEnabled) return { enabled: false, code: null };
+  const code = loadJustPokedexScript();
+  return { enabled: !!code, code };
 });
 
 ipcMain.handle('popout:open', (_e, accountId, state) => {
