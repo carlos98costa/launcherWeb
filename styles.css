@@ -110,6 +110,35 @@ body {
   background: var(--primary-hover);
 }
 
+.btn-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid rgba(230, 184, 0, 0.45);
+  border-radius: var(--radius);
+  background: rgba(230, 184, 0, 0.12);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.btn-tools:hover {
+  background: rgba(230, 184, 0, 0.22);
+  border-color: var(--accent);
+  color: #ffd84f;
+}
+
+.btn-tools:active {
+  transform: translateY(1px);
+}
+
 .btn-add-tab {
   flex-shrink: 0;
   color: var(--text);

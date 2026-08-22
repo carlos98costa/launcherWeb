@@ -5,6 +5,7 @@ const gridEl = document.getElementById('grid');
 const urlInput = document.getElementById('urlInput');
 const btnEnterAll = document.getElementById('btnEnterAll');
 const btnAddTab = document.getElementById('btnAddTab');
+const btnSampleTools = document.getElementById('btnSampleTools');
 const btnRefreshAll = document.getElementById('btnRefreshAll');
 const btnClearAll = document.getElementById('btnClearAll');
 const btnLayout = document.getElementById('btnLayout');
@@ -14,11 +15,15 @@ const settingsDialog = document.getElementById('settingsDialog');
 const settingsForm = document.getElementById('settingsForm');
 const accountCountSelect = document.getElementById('accountCount');
 const clearOnStartCheck = document.getElementById('clearOnStart');
+const justPokedexCheck = document.getElementById('justPokedexEnabled');
+const piwQolCheck = document.getElementById('piwQolEnabled');
 
 /** @type {{
  *  accountCount: number,
  *  lastUrl: string,
  *  clearSessionOnStart: boolean,
+ *  justPokedexEnabled: boolean,
+ *  piwQolEnabled: boolean,
  *  accountNames: Record<string, string>,
  *  autoClick: Record<string, { x: number, y: number, intervalMs: number }>,
  *  zoomFactors: Record<string, number>,
@@ -32,6 +37,8 @@ let config = {
   accountCount: 4,
   lastUrl: '',
   clearSessionOnStart: false,
+  justPokedexEnabled: true,
+  piwQolEnabled: true,
   accountNames: {},
   autoClick: {},
   zoomFactors: {},
@@ -63,6 +70,103 @@ function normalizeUrl(raw) {
   if (!value) return '';
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) return value;
   return `https://${value}`;
+}
+
+/** @type {string | null} */
+let guestPreloadUrl = null;
+/** @type {{ earlyCode: string | null, lateCode: string | null, reopenCode: string } | null} */
+let sampleToolsBundleCache = null;
+
+async function ensureGuestPreloadUrl() {
+  if (guestPreloadUrl) return guestPreloadUrl;
+  try {
+    guestPreloadUrl = await window.launcher.getGuestPreloadUrl();
+  } catch (err) {
+    console.warn('[SampleTools] Preload URL indisponível:', err);
+  }
+  return guestPreloadUrl;
+}
+
+async function getSampleToolsBundle(force = false) {
+  if (!force && sampleToolsBundleCache) return sampleToolsBundleCache;
+  try {
+    sampleToolsBundleCache = await window.launcher.getSampleToolsBundle();
+    return sampleToolsBundleCache;
+  } catch (err) {
+    console.warn('[SampleTools] Bundle indisponível:', err);
+    return null;
+  }
+}
+
+async function injectSampleTools(webview, { forceDex = false, forcePiw = false } = {}) {
+  if (!webview || typeof webview.executeJavaScript !== 'function') return;
+  const wantDex = config.justPokedexEnabled !== false;
+  const wantPiw = config.piwQolEnabled !== false;
+  if (!wantDex && !wantPiw) return;
+
+  try {
+    const bundle = await getSampleToolsBundle(forceDex || forcePiw);
+    if (!bundle) return;
+
+    // Fallback caso o guest-preload não tenha corrido (ou reinjeção forçada)
+    if (wantPiw && bundle.earlyCode) {
+      const code = forcePiw
+        ? `window.__launcherPiwQol = false;\n${bundle.earlyCode}`
+        : bundle.earlyCode;
+      await webview.executeJavaScript(code, true);
+    }
+    if (wantDex && bundle.lateCode) {
+      const code = forceDex
+        ? `window.__launcherJustPokedex = false;\n${bundle.lateCode}`
+        : bundle.lateCode;
+      await webview.executeJavaScript(code, true);
+    }
+    if (bundle.reopenCode) {
+      await webview.executeJavaScript(bundle.reopenCode, true);
+    }
+  } catch (err) {
+    console.warn('[SampleTools] Falha ao injetar:', err);
+  }
+}
+
+async function reopenSampleTools() {
+  const webviews = getWebviews().filter((wv) => wv?.src);
+  if (webviews.length === 0) {
+    alert('Abra pelo menos uma conta com o jogo antes de reabrir o SampleTools.');
+    return;
+  }
+
+  btnSampleTools?.classList.add('is-busy');
+  try {
+    for (const wv of webviews) {
+      let status = null;
+      try {
+        status = await wv.executeJavaScript(
+          `(typeof window.__sampleToolsReopen === 'function'
+            ? window.__sampleToolsReopen()
+            : { hasPokedex: !!window.__launcherJustPokedex, hasPanel: !!document.getElementById('pokemon-reader-panel'), hasPiw: !!window.__launcherPiwQol, dock: {} })`,
+          true
+        );
+      } catch (_) {}
+
+      const needDex =
+        config.justPokedexEnabled !== false &&
+        (!status?.hasPokedex || !status?.hasPanel);
+      const needPiw = config.piwQolEnabled !== false && !status?.hasPiw;
+
+      if (needDex || needPiw || !status) {
+        await injectSampleTools(wv, { forceDex: needDex || !status, forcePiw: needPiw || !status });
+        try {
+          await wv.executeJavaScript(
+            `typeof window.__sampleToolsReopen === 'function' && window.__sampleToolsReopen()`,
+            true
+          );
+        } catch (_) {}
+      }
+    }
+  } finally {
+    btnSampleTools?.classList.remove('is-busy');
+  }
 }
 
 function gridColsFor(count) {
@@ -936,6 +1040,9 @@ function createPane(accountId, options = {}) {
     'webpreferences',
     'contextIsolation=yes, javascript=yes, images=yes, webgl=yes, plugins=no, backgroundThrottling=no'
   );
+  if (guestPreloadUrl) {
+    webview.setAttribute('preload', guestPreloadUrl);
+  }
 
   const marker = document.createElement('div');
   marker.className = 'click-marker';
@@ -1002,6 +1109,11 @@ function createPane(accountId, options = {}) {
 
   webview.addEventListener('dom-ready', () => {
     applyZoomToWebview(getZoomFactor(accountId));
+    void injectSampleTools(webview);
+  });
+
+  webview.addEventListener('did-finish-load', () => {
+    void injectSampleTools(webview);
   });
 
   const updateMarker = () => {
@@ -1422,6 +1534,8 @@ async function clearAllSessions() {
 function openSettings() {
   accountCountSelect.value = String(getOpenAccounts().length || config.accountCount);
   clearOnStartCheck.checked = !!config.clearSessionOnStart;
+  if (justPokedexCheck) justPokedexCheck.checked = config.justPokedexEnabled !== false;
+  if (piwQolCheck) piwQolCheck.checked = config.piwQolEnabled !== false;
   settingsDialog.showModal();
 }
 
@@ -1430,16 +1544,35 @@ async function applySettings(save) {
 
   const nextCount = Number(accountCountSelect.value) || 4;
   const clearOnStart = clearOnStartCheck.checked;
+  const justPokedexEnabled = justPokedexCheck ? !!justPokedexCheck.checked : true;
+  const piwQolEnabled = piwQolCheck ? !!piwQolCheck.checked : true;
   const openAccounts = accountsFromCount(nextCount);
+  const toolsChanged =
+    justPokedexEnabled !== (config.justPokedexEnabled !== false) ||
+    piwQolEnabled !== (config.piwQolEnabled !== false);
 
   config = await window.launcher.setConfig({
     accountCount: nextCount,
     openAccounts,
     clearSessionOnStart: clearOnStart,
+    justPokedexEnabled,
+    piwQolEnabled,
     lastUrl: normalizeUrl(urlInput.value) || config.lastUrl,
   });
 
+  sampleToolsBundleCache = null;
+  try {
+    await window.launcher.invalidateScriptCache();
+  } catch (_) {}
+
   syncGrid(openAccounts);
+
+  // Recarrega para aplicar/remover SampleTools de forma limpa (WebSocket early + DOM)
+  if (toolsChanged) {
+    getWebviews().forEach((wv) => {
+      if (wv?.src && typeof wv.reload === 'function') wv.reload();
+    });
+  }
 }
 
 function bindZoomHandlers(getPaneByWebContentsId, getTargetPane) {
@@ -1469,6 +1602,8 @@ async function initPopout() {
   document.title = getAccountName(accountId);
   gridEl.dataset.layout = 'equal';
   gridEl.dataset.cols = '1';
+
+  await ensureGuestPreloadUrl();
 
   const launch = (await window.launcher.takePopoutLaunchState(accountId)) || {};
 
@@ -1539,6 +1674,9 @@ async function init() {
 
   urlInput.value = config.lastUrl || '';
 
+  await ensureGuestPreloadUrl();
+  void getSampleToolsBundle();
+
   if (config.clearSessionOnStart) {
     await window.launcher.clearAll(config.accountCount);
   }
@@ -1547,6 +1685,9 @@ async function init() {
 
   btnEnterAll.addEventListener('click', enterAll);
   btnAddTab.addEventListener('click', addTab);
+  btnSampleTools?.addEventListener('click', () => {
+    void reopenSampleTools();
+  });
   btnRefreshAll.addEventListener('click', refreshAll);
   btnClearAll.addEventListener('click', clearAllSessions);
   btnSettings.addEventListener('click', openSettings);

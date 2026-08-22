@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, session, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 
 const CONFIG_PATH = path.join(app.getPath('userData'), 'config.json');
 
@@ -8,6 +9,9 @@ const DEFAULT_CONFIG = {
   accountCount: 4,
   lastUrl: 'https://poke.idleworld.online/?ref=BYZK8N6',
   clearSessionOnStart: false,
+  // SampleTools — JustPokédex (IVs) + PIW-QOL (mapa/lojas/depot)
+  justPokedexEnabled: true,
+  piwQolEnabled: true,
   accountNames: {},
   // Por conta: { x, y } em 0–1 (proporção da webview), intervalMs
   autoClick: {},
@@ -28,6 +32,152 @@ const DEFAULT_CONFIG = {
     focusMain: 0.72,
   },
 };
+
+const JUSTPOKEDEX_PATH = path.join(__dirname, 'extensaoExemplo', 'JustPokedex.js');
+const PIW_QOL_PATH = path.join(__dirname, 'extensaoExemplo2', 'piw-qol.user.js');
+const GUEST_PRELOAD_PATH = path.join(__dirname, 'guest-preload.js');
+
+/** @type {{ early: string | null, late: string | null, reopen: string }} */
+let scriptRawCache = { early: null, late: null, reopen: '' };
+
+function readScriptFile(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) {
+      console.warn('[SampleTools] Arquivo não encontrado:', filePath);
+      return null;
+    }
+    return fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    console.warn('[SampleTools] Falha ao ler script:', filePath, err);
+    return null;
+  }
+}
+
+function wrapPiwQol(raw) {
+  if (!raw) return null;
+  return [
+    '(() => {',
+    '  if (window.__launcherPiwQol) return;',
+    '  window.__launcherPiwQol = true;',
+    raw,
+    '})();',
+  ].join('\n');
+}
+
+function wrapJustPokedex(raw) {
+  if (!raw) return null;
+  // JustPokédex precisa de document.body — adia se ainda estiver loading
+  return [
+    '(() => {',
+    '  if (window.__launcherJustPokedex) return;',
+    '  const __run = () => {',
+    '    if (window.__launcherJustPokedex) return;',
+    '    if (!document.body) return;',
+    '    window.__launcherJustPokedex = true;',
+    raw,
+    '  };',
+    '  if (document.body) __run();',
+    '  else document.addEventListener("DOMContentLoaded", __run, { once: true });',
+    '})();',
+  ].join('\n');
+}
+
+function buildReopenHelper() {
+  return [
+    '(() => {',
+    '  window.__sampleToolsReopen = function __sampleToolsReopen() {',
+    '    try { if (typeof window.__sampleToolsWakeRender === "function") window.__sampleToolsWakeRender(); } catch (_) {}',
+    '    const panel = document.getElementById("pokemon-reader-panel");',
+    '    if (panel) {',
+    '      panel.style.display = "flex";',
+    '      panel.classList.remove("minimized");',
+    '      try {',
+    '        const raw = localStorage.getItem("pokemon-reader-panel-state");',
+    '        const st = raw ? JSON.parse(raw) : {};',
+    '        st.minimized = false;',
+    '        localStorage.setItem("pokemon-reader-panel-state", JSON.stringify(st));',
+    '      } catch (_) {}',
+    '    }',
+    '    const moves = document.getElementById("moves-panel");',
+    '    const items = document.getElementById("items-panel");',
+    '    // Garante botões QoL do dock (ids estáveis do PIW-QOL)',
+    '    const dock = {',
+    '      tp: !!document.getElementById("dock-btn-quick-tp"),',
+    '      shops: !!document.getElementById("dock-btn-shops"),',
+    '      depot: !!document.getElementById("dock-btn-depot"),',
+    '    };',
+    '    return {',
+    '      hasPokedex: !!window.__launcherJustPokedex,',
+    '      hasPanel: !!panel,',
+    '      hasPiw: !!window.__launcherPiwQol,',
+    '      dock,',
+    '    };',
+    '  };',
+    '  try { if (typeof window.__sampleToolsWakeRender === "function") window.__sampleToolsWakeRender(); } catch (_) {}',
+    '})();',
+  ].join('\n');
+}
+
+function buildVisibilityFix() {
+  // No Electron (várias webviews), document.hidden fica true nas contas sem foco
+  // e o jogo entra em “economia de recursos” (tela preta). Mantemos sempre visível.
+  // Hunt Analyzer fica 100% nativo — sem reparent/overlay custom.
+  return [
+    '(() => {',
+    '  if (window.__sampleToolsVisibilityFix) return;',
+    '  window.__sampleToolsVisibilityFix = true;',
+    '  try {',
+    '    Object.defineProperty(document, "hidden", { configurable: true, get: () => false });',
+    '    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });',
+    '  } catch (_) {}',
+    '  let wakeTimer = 0;',
+    '  window.__sampleToolsWakeRender = () => {',
+    '    if (wakeTimer) return;',
+    '    wakeTimer = setTimeout(() => {',
+    '      wakeTimer = 0;',
+    '      try {',
+    '        document.dispatchEvent(new Event("visibilitychange"));',
+    '        window.dispatchEvent(new Event("focus"));',
+    '      } catch (_) {}',
+    '    }, 120);',
+    '  };',
+    '})();',
+  ].join('\n');
+}
+
+function getSampleToolsBundle() {
+  const cfg = loadConfig();
+  const wantPiw = cfg.piwQolEnabled !== false;
+  const wantDex = cfg.justPokedexEnabled !== false;
+  const wantAny = wantPiw || wantDex;
+
+  if (scriptRawCache.early === null && wantPiw) {
+    scriptRawCache.early = wrapPiwQol(readScriptFile(PIW_QOL_PATH));
+  }
+  if (scriptRawCache.late === null && wantDex) {
+    scriptRawCache.late = wrapJustPokedex(readScriptFile(JUSTPOKEDEX_PATH));
+  }
+  if (!scriptRawCache.reopen) {
+    scriptRawCache.reopen = buildReopenHelper();
+  }
+
+  const visibilityFix = wantAny ? buildVisibilityFix() : null;
+  const earlyParts = [];
+  if (visibilityFix) earlyParts.push(visibilityFix);
+  if (wantPiw && scriptRawCache.early) earlyParts.push(scriptRawCache.early);
+
+  return {
+    earlyCode: earlyParts.length ? earlyParts.join('\n') : null,
+    lateCode: wantDex ? scriptRawCache.late : null,
+    reopenCode: scriptRawCache.reopen,
+    piwQolEnabled: wantPiw,
+    justPokedexEnabled: wantDex,
+  };
+}
+
+function getGuestPreloadUrl() {
+  return pathToFileURL(GUEST_PRELOAD_PATH).href;
+}
 
 function loadConfig() {
   try {
@@ -233,7 +383,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 600,
     backgroundColor: '#0d1117',
-    title: 'Sample Launcher',
+    title: 'SampleTools',
     webPreferences: { ...WINDOW_PREFS },
   });
 
@@ -301,6 +451,28 @@ ipcMain.handle('config:set', (_e, partial) => {
     }
   }
   return next;
+});
+
+ipcMain.handle('extensions:getJustPokedex', () => {
+  const bundle = getSampleToolsBundle();
+  return {
+    enabled: !!bundle.lateCode,
+    code: bundle.lateCode,
+  };
+});
+
+ipcMain.handle('extensions:getSampleToolsBundle', () => getSampleToolsBundle());
+
+ipcMain.on('extensions:getSampleToolsBundleSync', (event) => {
+  event.returnValue = getSampleToolsBundle();
+});
+
+ipcMain.handle('extensions:getGuestPreloadUrl', () => getGuestPreloadUrl());
+
+/** Invalida cache dos scripts (útil após trocar toggles) */
+ipcMain.handle('extensions:invalidateScriptCache', () => {
+  scriptRawCache = { early: null, late: null, reopen: '' };
+  return true;
 });
 
 ipcMain.handle('popout:open', (_e, accountId, state) => {
