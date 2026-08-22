@@ -926,6 +926,30 @@
         }
         .hunt-sell-row .hq-label { font-weight: 700; }
 
+        .portable-depot-backdrop { background: rgba(2, 8, 13, .72); backdrop-filter: blur(3px); }
+        .portable-depot-backdrop .sell-confirm-modal {
+            width: min(920px, 96vw) !important; max-width: 96vw !important;
+            max-height: 92vh; display: flex; flex-direction: column;
+            background: #0b141c; border-color: #315269; border-radius: 12px;
+        }
+        .portable-depot-backdrop .sell-confirm-title { padding: 10px 14px; background: #10202c; color: #e7edf4; }
+        .portable-depot-backdrop .sell-confirm-body { padding: 10px; min-height: 0; overflow: hidden; }
+        .portable-depot-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+        .portable-depot-tabs .depot-tab { min-height: 28px; padding: 4px 9px; border-radius: 6px; }
+        .portable-depot-tabs .depot-tab.active { background: #1f5d86; border-color: #55b9ef; color: #fff; }
+        .portable-depot-filters { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px; margin-bottom: 10px; background: #0f1d28; border: 1px solid #203544; border-radius: 9px; }
+        .portable-depot-filters[hidden] { display: none; }
+        .portable-depot-filters input, .portable-depot-filters select { min-height: 30px; padding: 5px 8px; background: #0b141c; color: #e7edf4; border: 1px solid #315269; border-radius: 6px; outline: none; }
+        .portable-depot-filters input:focus, .portable-depot-filters select:focus { border-color: #55b9ef; box-shadow: 0 0 0 2px rgba(85,185,239,.15); }
+        .portable-depot-filters .depot-filter-label { width: 100%; color: #8fa6b8; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+        .portable-depot-quality-filters { display: flex; gap: 5px; flex-wrap: wrap; width: 100%; }
+        .portable-depot-quality { padding: 4px 8px; border-radius: 999px; background: transparent; color: var(--depot-q-color); border: 1px solid var(--depot-q-color); font-size: 11px; font-weight: 800; cursor: pointer; }
+        .portable-depot-quality.active { background: var(--depot-q-color); color: #071018; }
+        .portable-depot-results { width: 100%; color: #7890a2; font-size: 11px; margin-top: -3px; }
+        .portable-depot-columns { display: flex; gap: 12px; flex-wrap: wrap; min-height: 0; overflow: auto; }
+        .portable-depot-columns > section { max-height: none !important; overflow: visible !important; }
+        @media (max-width: 720px) { .portable-depot-tabs { width: 100%; margin-left: 0; } .portable-depot-tabs .depot-tab { flex: 1; } }
+
         .sell-confirm-backdrop { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); z-index: 10150; display: flex; align-items: center; justify-content: center; }
         .sell-confirm-modal { background: #0c161f; border: 1px solid #273f52; border-radius: 8px; padding: 0; color: #e2e8f0; width: 320px; box-shadow: 0 12px 32px rgba(0,0,0,0.8); overflow: hidden; }
         .sell-confirm-title { background: #14222d; border-bottom: 1px solid #273f52; padding: 12px 16px; font-size: 15px; font-weight: bold; color: #63b3ed; display: flex; align-items: center; gap: 8px; }
@@ -2326,11 +2350,23 @@
             <div class="sell-confirm-modal" style="width:780px;max-width:95vw;">
                 <div class="sell-confirm-title">
                     <span>📦 Depot</span>
-                    <button class="mk-bulk-btn depot-tab active" data-tab="items" type="button" style="margin-left:auto;">Itens</button>
-                    <button class="mk-bulk-btn depot-tab" data-tab="pokemon" type="button">Pokémon</button>
+                    <div class="portable-depot-tabs">
+                        <button class="mk-bulk-btn depot-tab active" data-tab="items" type="button">Itens</button>
+                        <button class="mk-bulk-btn depot-tab" data-tab="pokemon" type="button">Pokémon</button>
+                        <button class="mk-bulk-btn depot-tab" data-tab="family-items" type="button">👨‍👩‍👧 Família: Itens</button>
+                        <button class="mk-bulk-btn depot-tab" data-tab="family-pokemon" type="button">👨‍👩‍👧 Família: Pokémon</button>
+                    </div>
                     <button class="portable-depot-close" type="button" style="background:none;border:0;color:#a0aec0;font-size:20px;cursor:pointer;">×</button>
                 </div>
                 <div class="sell-confirm-body">
+                    <div class="portable-depot-filters" hidden>
+                        <div class="depot-filter-label">Filtros do Box</div>
+                        <input class="portable-depot-name" type="search" placeholder="Buscar por nome…" aria-label="Buscar Pokémon por nome">
+                        <input class="portable-depot-iv-min" type="number" min="0" max="192" placeholder="IV mín." aria-label="IV mínimo">
+                        <input class="portable-depot-iv-max" type="number" min="0" max="192" placeholder="IV máx." aria-label="IV máximo">
+                        <div class="portable-depot-quality-filters"></div>
+                        <div class="portable-depot-results"></div>
+                    </div>
                     <div class="portable-depot-status" style="color:#a0aec0;text-align:center;padding:16px;">Carregando Depot...</div>
                     <div class="portable-depot-content"></div>
                 </div>
@@ -2349,11 +2385,75 @@
         let activeTab = 'items';
         let depotData = null;
         let pokes = [];
+        let familyDepotData = null;
+        let familyPokes = [];
         let busy = false;
+        const pokemonFilters = { name: '', ivMin: '', ivMax: '', quality: '' };
+        const pokemonFilterPanel = backdrop.querySelector('.portable-depot-filters');
+        const nameFilter = backdrop.querySelector('.portable-depot-name');
+        const ivMinFilter = backdrop.querySelector('.portable-depot-iv-min');
+        const ivMaxFilter = backdrop.querySelector('.portable-depot-iv-max');
+        const qualityFilter = backdrop.querySelector('.portable-depot-quality-filters');
+        qualityFilter.innerHTML = HUNT_QUALITY_TIERS.map(tier => `<button class="portable-depot-quality" type="button" data-quality-tier="${tier.id}" style="--depot-q-color:${tier.color};">${tier.label}</button>`).join('');
+        const refreshPokemonFilters = () => {
+            pokemonFilterPanel.hidden = !['pokemon', 'family-pokemon'].includes(activeTab);
+            nameFilter.value = pokemonFilters.name;
+            ivMinFilter.value = pokemonFilters.ivMin;
+            ivMaxFilter.value = pokemonFilters.ivMax;
+            qualityFilter.querySelectorAll('.portable-depot-quality').forEach(button => button.classList.toggle('active', button.dataset.qualityTier === pokemonFilters.quality));
+        };
+        const filterPokemon = entries => entries.filter(entry => {
+            const name = String(entry.name || entry.pokeId || '').toLocaleLowerCase();
+            const iv = Number(entry.ivTotal ?? 0);
+            const qualityTier = getHuntQualityTier(entry.quality).id;
+            if (pokemonFilters.name && !name.includes(pokemonFilters.name.toLocaleLowerCase())) return false;
+            if (pokemonFilters.ivMin !== '' && iv < Number(pokemonFilters.ivMin)) return false;
+            if (pokemonFilters.ivMax !== '' && iv > Number(pokemonFilters.ivMax)) return false;
+            if (pokemonFilters.quality && qualityTier !== pokemonFilters.quality) return false;
+            return true;
+        });
+        nameFilter.addEventListener('input', event => { pokemonFilters.name = event.target.value; render(); });
+        ivMinFilter.addEventListener('input', event => { pokemonFilters.ivMin = event.target.value; render(); });
+        ivMaxFilter.addEventListener('input', event => { pokemonFilters.ivMax = event.target.value; render(); });
+        qualityFilter.addEventListener('click', event => {
+            const button = event.target.closest('.portable-depot-quality');
+            if (!button) return;
+            pokemonFilters.quality = pokemonFilters.quality === button.dataset.qualityTier ? '' : button.dataset.qualityTier;
+            render();
+        });
+
+        const loadFamilyDepot = async () => {
+            if (familyDepotData) return familyDepotData;
+            let lastError = null;
+            for (const endpoint of ['/api/game/family-depot', '/api/game/depot/family', '/api/game/depot?scope=family']) {
+                try {
+                    familyDepotData = await gameApiRequest(endpoint);
+                    return familyDepotData;
+                } catch (error) {
+                    lastError = error;
+                }
+            }
+            throw lastError || new Error('O Depot da família não está disponível.');
+        };
+
+        const loadFamilyPokes = async () => {
+            if (familyPokes.length) return familyPokes;
+            let lastError = null;
+            for (const endpoint of ['/api/game/family-depot/pokemon', '/api/game/depot/family/pokemon']) {
+                try {
+                    const data = await gameApiRequest(endpoint);
+                    familyPokes = Array.isArray(data) ? data : (data?.pokemon || data?.pokes || data?.box || []);
+                    return familyPokes;
+                } catch (error) {
+                    lastError = error;
+                }
+            }
+            throw lastError || new Error('Os Pokémon da família não estão disponíveis.');
+        };
 
         const makeColumn = (title, entries, direction, emptyText, isPokemon = false) => {
             const column = document.createElement('section');
-            column.style.cssText = 'flex:1;min-width:260px;background:#0d1822;border:1px solid #243545;border-radius:10px;padding:10px;max-height:58vh;overflow:auto;';
+            column.style.cssText = 'flex:1;min-width:260px;background:#0d1822;border:1px solid #243545;border-radius:10px;padding:10px;';
             const heading = document.createElement('div');
             heading.style.cssText = 'font-weight:800;color:#e7edf4;margin:2px 4px 10px;';
             heading.textContent = `${title} (${entries.length})`;
@@ -2383,9 +2483,12 @@
                 }
                 const label = document.createElement('span');
                 label.style.cssText = 'min-width:0;flex:1;font-weight:700;';
-                label.textContent = isPokemon
-                    ? `${entry.name || entry.pokeId} · IV ${Number(entry.ivTotal || 0)} · Q ${Number(entry.quality || 0).toFixed(1)}`
-                    : `${entry.name} · ${Number(entry.quantity || 0).toLocaleString('pt-BR')}`;
+                if (isPokemon) {
+                    const qualityTier = getHuntQualityTier(entry.quality);
+                    label.innerHTML = `${escapeHTML(entry.name || entry.pokeId)} · IV ${Number(entry.ivTotal || 0)} · <span style="color:${qualityTier.color};">${qualityTier.label}</span> ${Number(entry.quality || 0).toFixed(1)}`;
+                } else {
+                    label.textContent = `${entry.name} · ${Number(entry.quantity || 0).toLocaleString('pt-BR')}`;
+                }
                 const action = document.createElement('span');
                 action.style.cssText = 'color:#64c8ff;font-size:12px;font-weight:800;';
                 action.textContent = direction === 'store' ? 'Guardar →' : '← Retirar';
@@ -2399,12 +2502,24 @@
                             sendGameMessage({ type: direction === 'store' ? 'poke-store' : 'poke-withdraw', pokeId: entry.id });
                             latestPokemon = null;
                             await new Promise(resolve => setTimeout(resolve, 350));
-                            pokes = await requestGameEvent('pokes', 'pokes-get', latestPokemon);
+                            if (activeTab.startsWith('family-')) {
+                                familyPokes = await loadFamilyPokes();
+                            } else {
+                                pokes = await requestGameEvent('pokes', 'pokes-get', latestPokemon);
+                            }
                         } else {
-                            depotData = await gameApiRequest('/api/game/depot/move', {
+                            const endpoint = activeTab.startsWith('family-')
+                                ? '/api/game/family-depot/move'
+                                : '/api/game/depot/move';
+                            const payload = activeTab.startsWith('family-')
+                                ? { itemId: entry.id, dir: direction }
+                                : { itemId: entry.id, dir: direction };
+                            const nextData = await gameApiRequest(endpoint, {
                                 method: 'POST',
-                                body: JSON.stringify({ itemId: entry.id, dir: direction })
+                                body: JSON.stringify(payload)
                             });
+                            if (activeTab.startsWith('family-')) familyDepotData = nextData;
+                            else depotData = nextData;
                         }
                         render();
                     } catch (error) {
@@ -2420,18 +2535,39 @@
 
         const render = () => {
             content.innerHTML = '';
-            content.style.cssText = 'display:flex;gap:12px;flex-wrap:wrap;';
+            content.className = 'portable-depot-columns';
+            refreshPokemonFilters();
             if (activeTab === 'items') {
                 content.append(
                     makeColumn('Mochila', depotData?.inventory || [], 'store', 'A mochila está vazia.'),
                     makeColumn(`Depot · ${depotData?.depot?.length || 0}/${depotData?.maxSlots || 0}`, depotData?.depot || [], 'withdraw', 'O Depot está vazio.')
                 );
-            } else {
+            } else if (activeTab === 'pokemon') {
                 const team = pokes.filter(poke => poke.team && !String(poke.id).startsWith('team-'));
                 const box = pokes.filter(poke => !poke.team);
+                const filteredTeam = filterPokemon(team);
+                const filteredBox = filterPokemon(box);
+                backdrop.querySelector('.portable-depot-results').textContent = `Exibindo ${filteredBox.length} de ${box.length} Pokémon no Box · ${filteredTeam.length} na equipe`;
                 content.append(
-                    makeColumn('Equipe', team, 'store', 'Nenhum Pokémon na equipe.', true),
-                    makeColumn('Box', box, 'withdraw', 'Nenhum Pokémon no Box.', true)
+                    makeColumn(`Equipe · ${filteredTeam.length}/${team.length}`, filteredTeam, 'store', 'Nenhum Pokémon corresponde aos filtros.', true),
+                    makeColumn(`Box · ${filteredBox.length}/${box.length}`, filteredBox, 'withdraw', 'Nenhum Pokémon corresponde aos filtros.', true)
+                );
+            } else if (activeTab === 'family-items') {
+                const familyInventory = familyDepotData?.inventory || familyDepotData?.bag || [];
+                const familyStorage = familyDepotData?.depot || familyDepotData?.familyDepot || familyDepotData?.storage || [];
+                content.append(
+                    makeColumn('Sua bolsa', familyInventory, 'store', 'A bolsa está vazia.'),
+                    makeColumn(`Depósito da família · ${familyStorage.length}/${familyDepotData?.maxSlots || 0}`, familyStorage, 'withdraw', 'O depósito da família está vazio.')
+                );
+            } else {
+                const team = familyPokes.filter(poke => poke.team && !String(poke.id).startsWith('team-'));
+                const box = familyPokes.filter(poke => !poke.team);
+                const filteredTeam = filterPokemon(team);
+                const filteredBox = filterPokemon(box);
+                backdrop.querySelector('.portable-depot-results').textContent = `Exibindo ${filteredBox.length} de ${box.length} Pokémon no depósito da família · ${filteredTeam.length} na equipe`;
+                content.append(
+                    makeColumn(`Sua equipe · ${filteredTeam.length}/${team.length}`, filteredTeam, 'store', 'Nenhum Pokémon corresponde aos filtros.', true),
+                    makeColumn(`Pokémon da família · ${filteredBox.length}/${box.length}`, filteredBox, 'withdraw', 'Nenhum Pokémon corresponde aos filtros.', true)
                 );
             }
         };
@@ -2440,7 +2576,16 @@
             tab.addEventListener('click', () => {
                 activeTab = tab.dataset.tab;
                 backdrop.querySelectorAll('.depot-tab').forEach(button => button.classList.toggle('active', button === tab));
-                render();
+                const load = activeTab === 'family-items' ? loadFamilyDepot()
+                    : activeTab === 'family-pokemon' ? loadFamilyPokes() : Promise.resolve();
+                status.textContent = activeTab.startsWith('family-') ? 'Carregando Depot da família...' : '';
+                void load.then(() => {
+                    status.remove();
+                    render();
+                }).catch(error => {
+                    status.textContent = error.message || 'Não foi possível abrir o Depot da família.';
+                    status.style.color = '#f56565';
+                });
             });
         });
 
