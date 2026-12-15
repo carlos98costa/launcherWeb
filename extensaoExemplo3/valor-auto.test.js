@@ -4,17 +4,27 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelho: 0 }, ovoPronto = false, ec = 0, inc: incIni = [], eg = 0, incMax = null, cartas = [], cupons = {}, codesSalvos = null, itens = [], vendaRecusada = false, bauDaItem = false } = {}) {
+function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelho: 0 }, ovoPronto = false, ec = 0, inc: incIni = [], eg = 0, incMax = null, cartas = [], cupons = {}, codesSalvos = null, itens = [], herois = [], party = [], pvp = {}, vendaRecusada = false, bauDaItem = false } = {}) {
   let bandeja = ec, ovosRaros = eg;
   const inc = incIni.map((x) => ({ ...x }));
   const maxInc = incMax == null ? incIni.length : incMax;
-  const log = { mk: [], rk: [], cliques: [], intervalos: [], timeouts: [], outros: [], vendas: [] };
-  const estado = { dchests: [], items: itens.map((x) => ({ ...x })) };
+  const log = { mk: [], rk: [], cliques: [], intervalos: [], timeouts: [], outros: [], vendas: [], reciclas: [] };
+  const estado = { dchests: [], items: itens.map((x) => ({ ...x })), heroes: herois.map((x) => ({ ...x })), party: party.slice(), pvp: { ...pvp } };
   // imita a delegação do jogo: change em [data-chg="sellItemR"] grava o filtro; clique em [data-act="sellItems"]
   // vende !eq && !lk && !rf && r <= filtro (mesma regra do ACT.sellItems do jogo)
-  const jogo = { sellItemR: 0 };
-  const aoMudar = (el) => { if (el['data-chg'] === 'sellItemR') jogo.sellItemR = +el.value; };
+  const jogo = { sellItemR: 0, dupR: 6 };
+  const aoMudar = (el) => { if (el['data-chg'] in jogo) jogo[el['data-chg']] = +el.value; };
+  // cópia da dupesToRecycle do jogo (11_panels.js)
+  const emUso = (h) => { const p = estado.pvp || {}, t = (l) => Array.isArray(l) && l.includes(h.id); return t(estado.party) || t(p.atk) || t(p.def) || t(estado.gbt) || !!h.ex; };
+  const dupes = (lim) => { const nota = (h) => h.r * 1e6 + h.lv * 1e3 + h.b.reduce((a, v) => a + v, 0); const m = {}; for (const h of estado.heroes) if (!m[h.a] || nota(h) > nota(m[h.a])) m[h.a] = h; return estado.heroes.filter((h) => !emUso(h) && !h.lk && m[h.a] !== h && h.r <= lim); };
   const aoClicar = (el) => {
+    if (el['data-act'] === 'recycle') {
+      const vai = dupes(jogo.dupR);
+      log.reciclas.push({ lim: jogo.dupR, ids: vai.map((h) => h.id) });
+      log.cliques.push('recicla');
+      if (!vendaRecusada) estado.heroes = estado.heroes.filter((h) => !vai.includes(h));
+      return;
+    }
     if (el['data-act'] !== 'sellItems') return;
     const lim = jogo.sellItemR;
     const vende = estado.items.filter((t) => !t.eq && !t.lk && !(Number.isInteger(t.rf) && t.rf > 0) && t.r <= lim);
@@ -71,7 +81,7 @@ function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelh
   };
   vm.runInNewContext(fs.readFileSync(__dirname + '/valor-auto.js', 'utf8'), ctx);
   const checks = () => (body.children[0] ? body.children[0].children : []).flatMap((c) => c.children || []).filter((c) => c['data-vi-auto']);
-  const seletor = () => (body.children[0] ? body.children[0].children : []).flatMap((c) => c.children || []).find((c) => c['data-vi-auto-ate']);
+  const seletor = (k = 'limpar') => (body.children[0] ? body.children[0].children : []).flatMap((c) => c.children || []).find((c) => c['data-vi-auto-ate'] === k);
   return { cfg: ctx.window.__AUTO, log, mem, checks, body, estado, seletor };
 }
 const pausa = () => new Promise((z) => setTimeout(z, 40));
@@ -84,9 +94,9 @@ test('tudo ligado por padrão: abre baú, depois equipa equipe e itens', async (
   assert.deepEqual(t.log.cliques, ['bestTeam', 'bestItems']);
 });
 
-test('o painel mostra os 9 interruptores', () => {
+test('o painel mostra os 10 interruptores', () => {
   const t = montar();
-  assert.deepEqual(t.checks().map((c) => c['data-vi-auto']), ['baus', 'equiparItens', 'equiparEquipe', 'ovos', 'incubadora', 'diario', 'correio', 'cupons', 'limpar']);
+  assert.deepEqual(t.checks().map((c) => c['data-vi-auto']), ['baus', 'equiparItens', 'equiparEquipe', 'ovos', 'incubadora', 'diario', 'correio', 'cupons', 'limpar', 'reciclar']);
   assert.deepEqual(t.checks().filter((c) => !c.checked).map((c) => c['data-vi-auto']), ['cupons'], 'só os cupons nascem desligados');
 });
 
@@ -185,7 +195,7 @@ test('incubadora desligada: não põe nem choca, mas o ovo comum segue', async (
   assert.ok(t.log.rk.includes('open:3'));
 });
 
-const TODOS_OFF = { baus: false, ovos: false, incubadora: false, diario: false, correio: false, cupons: false };
+const TODOS_OFF = { baus: false, ovos: false, incubadora: false, diario: false, correio: false, cupons: false, reciclar: false };
 const rotina = async () => { await pausa(); await pausa(); await pausa(); await pausa(); await pausa(); };
 
 test('diário: coleta presentes d/w/m, login e redes sociais; desligado não faz nada', async () => {
@@ -305,4 +315,66 @@ test('limpar: depois de abrir baús, equipa e em seguida vende o que caiu', asyn
   assert.deepEqual(t.log.cliques, ['bestTeam', 'bestItems', 'venda'], 'equipa antes de vender');
   assert.deepEqual(t.log.vendas.map((v) => v.ids), [[100, 101, 102]]);
   assert.deepEqual(t.estado.items.map((x) => x.id), [4]);
+});
+
+/* ---------- reciclar heróis duplicados ---------- */
+const H = (id, a, r, extra = {}) => ({ id, a, r, lv: 1, b: [10, 10, 10, 10, 10, 10], ...extra });
+const HEROIS = [
+  H(1, 7, 3), H(2, 7, 2), H(3, 7, 0),                    // agente 7: fica o Épico (1); Raro e Comum reciclam
+  H(4, 8, 5), H(5, 8, 3), H(6, 8, 4),                    // agente 8: fica o Mítico (4); Épico (5) recicla, Lendário (6) passa do limite
+  H(7, 9, 1), H(8, 9, 1, { lk: true }), H(9, 9, 1, { lv: 5 }), // agente 9: fica o nível 5 (9); bloqueado (8) fica; 7 recicla
+  H(10, 10, 2), H(11, 10, 2, { b: [1, 1, 1, 1, 1, 1] }), // agente 10: fica o de mais atributo (10); 11 está na equipe → fica
+  H(12, 11, 2), H(13, 11, 2, { b: [1, 1, 1, 1, 1, 1], ex: 1 }), // 13 em expedição → fica
+  H(14, 12, 2), H(15, 12, 2, { b: [1, 1, 1, 1, 1, 1] }), // 15 na defesa do PvP → fica
+  H(16, 13, 4),                                           // único, sem duplicata
+];
+const OFF_MENOS_RECICLA = { ...TODOS_OFF, limpar: false, reciclar: true };
+
+test('reciclar: nasce ligado em Épico e o seletor próprio mostra Épico', () => {
+  const t = montar();
+  assert.equal(t.cfg.reciclar, true);
+  assert.equal(t.cfg.reciclarAte, 3);
+  assert.equal(t.seletor('reciclar').value, '3');
+});
+
+test('reciclar: só duplicatas até Épico; a melhor cópia, em uso e bloqueados ficam', async () => {
+  const t = montar({ salvo: OFF_MENOS_RECICLA, herois: HEROIS, party: [11], pvp: { def: [15] } });
+  await limparAgora(t);
+  assert.deepEqual(t.log.reciclas, [{ lim: 3, ids: [2, 3, 5, 7] }]);
+  assert.deepEqual(t.estado.heroes.map((h) => h.id), [1, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+  assert.deepEqual(t.log.vendas, [], 'limpar desligado não vende itens');
+});
+
+test('reciclar: trocar para Raro grava e passa a valer, separado do filtro de itens', async () => {
+  const t = montar({ salvo: OFF_MENOS_RECICLA, herois: HEROIS });
+  const sel = t.seletor('reciclar');
+  sel.value = '2'; sel.onchange();
+  const salvo = JSON.parse(t.mem['vi-auto-interruptores']);
+  assert.equal(salvo.reciclarAte, 2);
+  assert.equal(salvo.limparAte, 3, 'o filtro de itens não mexe');
+  await limparAgora(t);
+  assert.deepEqual(t.log.reciclas.map((r) => r.lim), [2]);
+  assert.ok(!t.log.reciclas[0].ids.includes(5), 'o Épico duplicado agora fica');
+});
+
+test('reciclar: sem duplicata no limite não aciona o jogo; desligado também não', async () => {
+  const sem = montar({ salvo: OFF_MENOS_RECICLA, herois: [H(1, 7, 3), H(2, 8, 2)] });
+  await limparAgora(sem);
+  assert.deepEqual(sem.log.reciclas, []);
+  const off = montar({ salvo: { ...TODOS_OFF, limpar: false }, herois: HEROIS });
+  await limparAgora(off);
+  assert.deepEqual(off.log.reciclas, []);
+});
+
+test('reciclar: jogo recusou → pausa em vez de insistir', async () => {
+  const t = montar({ salvo: OFF_MENOS_RECICLA, herois: HEROIS, vendaRecusada: true });
+  await limparAgora(t);
+  await limparAgora(t);
+  assert.equal(t.log.reciclas.length, 1);
+});
+
+test('limpar e reciclar juntos: itens primeiro, depois heróis', async () => {
+  const t = montar({ salvo: { ...TODOS_OFF, limpar: true, reciclar: true }, itens: ITENS, herois: HEROIS });
+  await limparAgora(t); await new Promise((z) => setTimeout(z, 1600));
+  assert.deepEqual(t.log.cliques, ['venda', 'recicla']);
 });

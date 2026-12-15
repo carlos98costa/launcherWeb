@@ -1,7 +1,7 @@
 /* VALOR IDLE auto (baús + ovos + equipar + limpar inventário) — lógica do userscript validado (seções 2-6),
    com um interruptor por função em cada aba. O hook que cria window.__VI fica em valor-hook.js.
    Interruptores (gravados no localStorage da própria conta/aba):
-     baus · equiparItens · equiparEquipe · ovos · … · limpar (+ limparAte = raridade, padrão Épico) */
+     baus · equiparItens · equiparEquipe · ovos · … · limpar/reciclar (+ limparAte/reciclarAte = raridade, padrão Épico) */
 (function () {
   'use strict';
   if (window.__viAutoInstalado) return;
@@ -9,15 +9,15 @@
 
   /* ---------- config (do validado + interruptores) ---------- */
   var CHAVE = 'vi-auto-interruptores';
-  var KEYS = ['baus', 'ovos', 'incubadora', 'diario', 'correio', 'cupons', 'equiparItens', 'equiparEquipe', 'limpar'];
-  /* raridades do jogo (RAR): 0 Comum … 6 Supremo. limparAte = vende dessa raridade para baixo (padrão Épico) */
+  var KEYS = ['baus', 'ovos', 'incubadora', 'diario', 'correio', 'cupons', 'equiparItens', 'equiparEquipe', 'limpar', 'reciclar'];
+  /* raridades do jogo (RAR): 0 Comum … 6 Supremo. limparAte / reciclarAte = dessa raridade para baixo (padrão Épico) */
   var RARIDADES = ['Comum', 'Incomum', 'Raro', 'Épico', 'Lendário', 'Mítico', 'Supremo'];
-  var CFG = { baus: true, ovos: true, incubadora: true, diario: true, correio: true, cupons: false, equiparItens: true, equiparEquipe: true, limpar: true, limparAte: 3, cicloMs: 30000, ovoMs: 60000, rotinaMs: 300000, limparMs: 60000, limparPausaMs: 600000, gapMs: 220, maxPorCiclo: 400, acelerador: false, off: false };
+  var CFG = { baus: true, ovos: true, incubadora: true, diario: true, correio: true, cupons: false, equiparItens: true, equiparEquipe: true, limpar: true, limparAte: 3, reciclar: true, reciclarAte: 3, cicloMs: 30000, ovoMs: 60000, rotinaMs: 300000, limparMs: 60000, limparPausaMs: 600000, gapMs: 220, maxPorCiclo: 400, acelerador: false, off: false };
   try {
     var salvo = JSON.parse(localStorage.getItem(CHAVE) || 'null');
     if (salvo && typeof salvo === 'object') {
       KEYS.forEach(function (k) { if (typeof salvo[k] === 'boolean') CFG[k] = salvo[k]; });
-      if (Number.isInteger(salvo.limparAte) && salvo.limparAte >= 0 && salvo.limparAte < RARIDADES.length) CFG.limparAte = salvo.limparAte;
+      ['limparAte', 'reciclarAte'].forEach(function (k) { if (Number.isInteger(salvo[k]) && salvo[k] >= 0 && salvo[k] < RARIDADES.length) CFG[k] = salvo[k]; });
     }
   } catch (e) {}
   window.__AUTO = CFG;
@@ -25,12 +25,13 @@
     var o = {};
     KEYS.forEach(function (k) { o[k] = CFG[k]; });
     o.limparAte = CFG.limparAte;
+    o.reciclarAte = CFG.reciclarAte;
     try { localStorage.setItem(CHAVE, JSON.stringify(o)); } catch (e) {}
   }
 
   /* ---------- painel: interruptores + últimas linhas ---------- */
   var linhas = [], box = null, logEl = null, busyB = false, busyO = false;
-  var ROTULOS = [['baus', 'abrir baús'], ['equiparItens', 'equipar melhores itens'], ['equiparEquipe', 'equipar melhor equipe'], ['ovos', 'abrir ovo'], ['incubadora', 'chocar ovos na incubadora'], ['diario', 'coletar diário (presentes + login)'], ['correio', 'pegar correio'], ['cupons', 'resgatar cupons'], ['limpar', 'limpar inventário até']];
+  var ROTULOS = [['baus', 'abrir baús'], ['equiparItens', 'equipar melhores itens'], ['equiparEquipe', 'equipar melhor equipe'], ['ovos', 'abrir ovo'], ['incubadora', 'chocar ovos na incubadora'], ['diario', 'coletar diário (presentes + login)'], ['correio', 'pegar correio'], ['cupons', 'resgatar cupons'], ['limpar', 'limpar inventário até'], ['reciclar', 'reciclar heróis duplicados até']];
   function montarPainel() {
     if (box || !document.body) return;
     box = document.createElement('div');
@@ -50,7 +51,7 @@
       cx.addEventListener('change', function () { CFG[par[0]] = cx.checked; gravar(); say(par[1] + (cx.checked ? ': ligado' : ': desligado')); });
       rot.appendChild(cx);
       rot.appendChild(document.createTextNode(par[1]));
-      if (par[0] === 'limpar') rot.appendChild(seletorRaridade());
+      if (LIMPEZAS[par[0]]) rot.appendChild(seletorRaridade(par[0]));
       box.appendChild(rot);
     });
     logEl = document.createElement('div');
@@ -58,24 +59,25 @@
     box.appendChild(logEl);
     document.body.appendChild(box);
   }
-  /* "limpar inventário até [Épico]": a raridade escolhida e todas abaixo dela são vendidas */
-  function seletorRaridade() {
-    var sel = document.createElement('select');
-    sel.setAttribute('data-vi-auto-ate', 'limpar');
+  /* "limpar inventário até [Épico]" / "reciclar heróis duplicados até [Épico]":
+     a raridade escolhida e todas abaixo dela entram na limpeza */
+  function seletorRaridade(chave) {
+    var L = LIMPEZAS[chave], sel = document.createElement('select');
+    sel.setAttribute('data-vi-auto-ate', chave);
     sel.style.cssText = 'margin-left:5px;font:inherit;background:#111;color:#8f8;border:1px solid #363;border-radius:3px';
     RARIDADES.forEach(function (nome, r) {
       var op = document.createElement('option');
       op.value = String(r);
       op.textContent = nome;
-      if (r === CFG.limparAte) op.selected = true;
+      if (r === CFG[L.ate]) op.selected = true;
       sel.appendChild(op);
     });
-    sel.value = String(CFG.limparAte);
+    sel.value = String(CFG[L.ate]);
     sel.addEventListener('change', function () {
       var r = parseInt(sel.value, 10);
       if (!(r >= 0 && r < RARIDADES.length)) return;
-      CFG.limparAte = r; gravar(); pausaLimpar = 0;
-      say('limpar inventário: até ' + RARIDADES[r] + ' (fica ' + (RARIDADES[r + 1] || 'nada') + ' para cima)');
+      CFG[L.ate] = r; gravar(); L.pausa = 0;
+      say(L.titulo + ': até ' + RARIDADES[r] + ' (fica ' + (RARIDADES[r + 1] || 'nada') + ' para cima)');
     });
     return sel;
   }
@@ -98,34 +100,48 @@
     say('equipar (' + motivo + '):' + (t === null ? '' : ' equipe=' + (t ? 'ok' : 'sem botão')) + (i === null ? '' : ' itens=' + (i ? 'ok' : 'sem botão')));
   }
 
-  /* ---------- 3b. limpar inventário: vende os itens soltos da raridade escolhida para baixo ----------
-     Usa a própria venda em massa do jogo (aba Itens: "Vender itens soltos até [X]" + "Vender N"):
-     o seletor data-chg="sellItemR" grava UI.filters.sellItemR e o botão data-act="sellItems" vende
-     S.items com !eq && !lk && !rf && r <= X. Os dois são tratados por delegação no document, então um
-     par escondido criado aqui dispara exatamente a mesma venda, com as regras e a chamada ao servidor
-     do jogo. Equipados, bloqueados (cadeado) e refinados nunca são vendidos. */
-  var busyL = false, pausaLimpar = 0;
+  /* ---------- 3b. limpezas: itens soltos e heróis duplicados da raridade escolhida para baixo ----------
+     Usam as próprias ações em massa do jogo, tratadas por delegação no document: um <select data-chg>
+     grava o filtro (UI.filters.X) e um <button data-act> roda a ação. Um par escondido criado aqui dispara
+     exatamente a mesma venda/reciclagem, com as regras e a chamada ao servidor do jogo (stSellCmd).
+       · itens  — aba Itens, "Vender itens soltos até [X]": sellItemR + sellItems
+                  vende S.items com !eq && !lk && !rf && r <= X (equipados, bloqueados e refinados ficam)
+       · heróis — reserva, "Reciclar duplicatas até [X]": dupR + recycle (dupesToRecycle do jogo)
+                  fica a melhor cópia de cada herói (r, depois nível, depois soma dos atributos);
+                  os em uso (equipe, PvP ataque/defesa, Boss da Guild, expedição) e bloqueados ficam. */
+  function estadoDe(V) { try { return V.S() || {}; } catch (e) { return {}; } }
   function itensLimpaveis(V, ate) {
-    var s = null;
-    try { s = V.S(); } catch (e) {}
-    var itens = (s && s.items) || [];
-    return itens.filter(function (it) {
+    return (estadoDe(V).items || []).filter(function (it) {
       if (!it || it.eq || it.lk) return false;
       if (Number.isInteger(it.rf) && it.rf > 0) return false;
       return (it.r | 0) <= ate;
     });
   }
-  function venderPeloJogo(ate) {
+  function heroiEmUso(s, h) {
+    var pvp = s.pvp || {}, tem = function (l) { return Array.isArray(l) && l.indexOf(h.id) >= 0; };
+    return tem(s.party) || tem(pvp.atk) || tem(pvp.def) || tem(s.gbt) || !!h.ex;
+  }
+  function duplicatasRecicla(V, ate) {
+    var s = estadoDe(V), herois = s.heroes || [], melhor = {}, i, h;
+    var nota = function (x) { return (x.r | 0) * 1e6 + (x.lv | 0) * 1e3 + (x.b || []).reduce(function (a, v) { return a + (+v || 0); }, 0); };
+    for (i = 0; i < herois.length; i++) { h = herois[i]; if (h && (!melhor[h.a] || nota(h) > nota(melhor[h.a]))) melhor[h.a] = h; }
+    return herois.filter(function (x) { return x && !heroiEmUso(s, x) && !x.lk && melhor[x.a] !== x && (x.r | 0) <= ate; });
+  }
+  var LIMPEZAS = {
+    limpar: { ate: 'limparAte', chg: 'sellItemR', act: 'sellItems', candidatos: itensLimpaveis, titulo: 'limpar inventário', oque: 'item(ns)', feito: 'vendidos', pausa: 0, busy: false },
+    reciclar: { ate: 'reciclarAte', chg: 'dupR', act: 'recycle', candidatos: duplicatasRecicla, titulo: 'reciclar duplicatas', oque: 'herói(s) duplicado(s)', feito: 'reciclados', pausa: 0, busy: false },
+  };
+  function acionarNoJogo(chg, act, ate) {
     var caixa = document.createElement('div');
     caixa.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden';
     var sel = document.createElement('select');
-    sel.setAttribute('data-chg', 'sellItemR');
+    sel.setAttribute('data-chg', chg);
     var op = document.createElement('option');
     op.value = String(ate); op.textContent = String(ate); op.selected = true;
     sel.appendChild(op);
     caixa.appendChild(sel);
     var bt = document.createElement('button');
-    bt.setAttribute('data-act', 'sellItems');      // sem data-confirm: o jogo vende direto
+    bt.setAttribute('data-act', act);      // sem data-confirm: o jogo executa direto
     caixa.appendChild(bt);
     document.body.appendChild(caixa);
     try {
@@ -136,26 +152,34 @@
       try { caixa.remove(); } catch (e) {}
     }
   }
-  async function limparInventario(V, motivo) {
-    if (busyL || !CFG.limpar) return 0;
-    if (pausaLimpar && Date.now() < pausaLimpar) return 0;
-    busyL = true;
+  async function limpeza(V, chave, motivo) {
+    var L = LIMPEZAS[chave];
+    if (L.busy || !CFG[chave]) return 0;
+    if (L.pausa && Date.now() < L.pausa) return 0;
+    L.busy = true;
     try {
-      var ate = CFG.limparAte, antes = itensLimpaveis(V, ate);
+      var ate = CFG[L.ate], antes = L.candidatos(V, ate);
       if (!antes.length) return 0;
-      try { venderPeloJogo(ate); } catch (e) { say('limpar: ERRO ' + String(e && e.message).slice(0, 45)); return 0; }
+      try { acionarNoJogo(L.chg, L.act, ate); } catch (e) { say(L.titulo + ': ERRO ' + String(e && e.message).slice(0, 45)); return 0; }
       await wait(1500);
-      var restam = itensLimpaveis(V, ate).length, vendidos = antes.length - restam;
-      if (vendidos <= 0) {
+      var feitos = antes.length - L.candidatos(V, ate).length;
+      if (feitos <= 0) {
         // o jogo recusou (servidor sem venda liberada, sem conexão…): o aviso dele aparece no toast.
-        pausaLimpar = Date.now() + CFG.limparPausaMs;
-        say('limpar: o jogo não vendeu ' + antes.length + ' item(ns); tento de novo em ' + Math.round(CFG.limparPausaMs / 60000) + ' min');
+        L.pausa = Date.now() + CFG.limparPausaMs;
+        say(L.titulo + ': o jogo não aceitou ' + antes.length + ' ' + L.oque + '; tento de novo em ' + Math.round(CFG.limparPausaMs / 60000) + ' min');
         return 0;
       }
-      pausaLimpar = 0;
-      say('limpar (' + motivo + '): ' + vendidos + ' item(ns) até ' + RARIDADES[ate] + ' vendidos');
-      return vendidos;
-    } finally { busyL = false; }
+      L.pausa = 0;
+      say(L.titulo + ' (' + motivo + '): ' + feitos + ' ' + L.oque + ' até ' + RARIDADES[ate] + ' ' + L.feito);
+      return feitos;
+    } finally { L.busy = false; }
+  }
+  function limparInventario(V, motivo) { return limpeza(V, 'limpar', motivo); }
+  function reciclarDuplicatas(V, motivo) { return limpeza(V, 'reciclar', motivo); }
+  /* depois de equipar (o que foi para a equipe/herói fica protegido): itens e depois heróis */
+  async function limpezas(V, motivo) {
+    if (CFG.limpar) await limparInventario(V, motivo);
+    if (CFG.reciclar) await reciclarDuplicatas(V, motivo);
   }
 
   /* ---------- 4. baús: todos os tipos + masmorra, e equipa se entrou coisa nova ---------- */
@@ -204,7 +228,7 @@
         say('loot novo: ' + novos + (melhorR >= 0 ? ' (melhor r' + melhorR + ')' : ''));
         await equiparTudo(novos + ' novo(s)');
         // equipa primeiro (o que vai para o herói fica protegido), depois vende o resto até a raridade escolhida
-        if (CFG.limpar) { await wait(1200); await limparInventario(V, 'após baús'); }
+        if (CFG.limpar || CFG.reciclar) { await wait(1200); await limpezas(V, 'após baús'); }
       }
     } finally { busyB = false; }
   }
@@ -240,7 +264,7 @@
           } catch (e) { say('abrir ovos: ' + String(e && e.message).slice(0, 45)); break; }
           await wait(CFG.gapMs);
         }
-        if (abertos > 0) { say('abriu ' + abertos + ' ovo(s) comum(ns)'); await equiparTudo('ovos abertos'); }
+        if (abertos > 0) { say('abriu ' + abertos + ' ovo(s) comum(ns)'); await equiparTudo('ovos abertos'); if (CFG.reciclar) { await wait(1200); await reciclarDuplicatas(V, 'após ovos'); } }
       }
       /* incubadora: choca o que está pronto (libera vaga) e põe os ovos raros nas vagas livres,
          repetindo até acabar ovo ou vaga. A cada passo o estado vem da resposta do servidor. */
@@ -272,7 +296,7 @@
           } else break;
           await wait(CFG.gapMs);
         }
-        if (chocou > 0) await equiparTudo(chocou + ' ovo(s) chocado(s)');
+        if (chocou > 0) { await equiparTudo(chocou + ' ovo(s) chocado(s)'); if (CFG.reciclar) { await wait(1200); await reciclarDuplicatas(V, 'após chocar'); } }
       }
       if (CFG.incubadora && CFG.acelerador && p.accLeft > 0 && p.dia > 0 && (p.inc || []).length) {
         try { await V.rkCall('pt', { op: 'acc', i: 0 }); say('acelerador usado'); } catch (e) {}
@@ -374,8 +398,8 @@
     setInterval(function () { if (!CFG.off && CFG.baus) sweepBaus(V); }, CFG.cicloMs);
     setInterval(function () { if (!CFG.off && (CFG.ovos || CFG.incubadora)) sweepOvos(V); }, CFG.ovoMs);
     setInterval(function () { if (!CFG.off && (CFG.diario || CFG.correio || CFG.cupons)) sweepRotina(V); }, CFG.rotinaMs);
-    setInterval(function () { if (!CFG.off && CFG.limpar) limparInventario(V, 'ciclo'); }, CFG.limparMs);
-    setTimeout(function () { if (!CFG.off && CFG.limpar) limparInventario(V, 'início'); }, 12000);
+    setInterval(function () { if (!CFG.off && (CFG.limpar || CFG.reciclar)) limpezas(V, 'ciclo'); }, CFG.limparMs);
+    setTimeout(function () { if (!CFG.off && (CFG.limpar || CFG.reciclar)) limpezas(V, 'início'); }, 12000);
     setTimeout(function () { if (!CFG.off && CFG.baus) sweepBaus(V); }, 4000);
     setTimeout(function () { if (!CFG.off && (CFG.diario || CFG.correio || CFG.cupons)) sweepRotina(V); }, 8000);
     setTimeout(function () { if (!CFG.off && (CFG.ovos || CFG.incubadora)) sweepOvos(V); }, 6000);
