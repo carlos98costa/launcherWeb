@@ -61,6 +61,7 @@ PIW-QOL) e recebe o resultado no painel — sem Tampermonkey e sem copiar arquiv
 | **auditar já pegando correio e abrindo baús** | Ligado por padrão: a auditoria em massa, na mesma aba, pega todas as cartas do Correio, abre os baús e resgata os cupons pendentes |
 | **Rodar 4 contas** / **Parar** | Comanda a maratona na aba em foco e mostra o passo atual ao vivo |
 
+| **+ Conta** | Adiciona uma conta digitando **só e-mail e senha**; nick, uid, heróis, itens e a data de criação vêm na primeira auditoria |
 | **Importar JSON** | Lê o arquivo exportado pelo auditor (roda antiga ou de outra máquina) |
 | **Puxar das abas** | Relê o log salvo nas abas; isso também acontece sozinho ao abrir o painel |
 | **Exportar JSON / CSV** | Backup com senhas (JSON) ou planilha sem senhas (CSV, com BOM para o Excel) |
@@ -76,6 +77,19 @@ inválido`, `· ainda não tentado`). O filtro **Faltam cupons** isola as contas
 não pegaram tudo, e **🎟 Resgatar cupons** roda a lista nelas — pulando o que já foi resgatado,
 então um cupom novo só é tentado onde ele realmente falta. A lista fica no `config.json`
 (`cupons`), editável pelo botão **🎟 lista (N)**.
+
+### Adicionar conta na mão
+
+**+ Conta** pede apenas o e-mail (o login do jogo) e a senha. O resto — nick, uid, heróis,
+atributos, potencial, itens e a data de criação — o launcher descobre sozinho na primeira
+auditoria, lendo o save do jogo na aba da conta. A conta entra como "Sem veredito", já
+marcada para auditar (dá para desmarcar no formulário), e digitar o mesmo e-mail de novo
+não cria uma segunda linha: só atualiza a senha.
+
+Como o save do jogo **não** devolve a senha nem a data de criação, a mesclagem protege
+esses campos: uma leitura do jogo que chegue vazia (ou sem o campo) nunca apaga o que foi
+digitado na mão. A senha fica no `valor-auditoria.json` (o **Exportar JSON** leva tudo,
+como backup); o **Exportar CSV** não tem coluna de senha.
 
 ### Correio e baús (o que o jogo só faz pela tela)
 

@@ -118,5 +118,28 @@ assert.strictEqual(mapaCupons.VALOR.r, 'ok', 'no código repetido vence o result
 assert.strictEqual(mapaCupons.BETA3K.r, 'ok', 'cupom antigo continua no arquivo');
 assert.ok(!mesclarRegistro({ email: 'z@z' }, { email: 'z@z', cupons: null }).cupons, 'sem cupons não inventa mapa');
 
+// 13) conta adicionada na mão: só e-mail e senha entram; o resto vem na primeira auditoria
+store.limpar();
+r = store.mesclar([{ email: 'Nova.Conta@buslink24.com', pw: 'segredo123', fonte: 'manual', criadoEm: 5000, atualizadoEm: 5000 }]);
+assert.strictEqual(r.resumo.total, 1, 'a conta manual entrou');
+assert.strictEqual(r.registros[0].email, 'Nova.Conta@buslink24.com');
+assert.strictEqual(r.registros[0].pw, 'segredo123', 'a senha fica guardada para o login');
+assert.strictEqual(r.registros[0].fonte, 'manual');
+assert.ok(!r.registros[0].contagens, 'ainda não tem dados do jogo');
+
+// digitar a mesma conta de novo (senha trocada) não cria uma segunda linha
+r = store.mesclar([{ email: 'nova.conta@buslink24.com', pw: 'senhaNova', fonte: 'manual', atualizadoEm: 6000 }]);
+assert.strictEqual(r.resumo.total, 1, 'mesmo e-mail (sem uid) é a mesma conta');
+assert.strictEqual(r.registros[0].pw, 'senhaNova', 'a senha mais nova vence');
+
+// na primeira auditoria o registro ganha uid, nick e heróis — e continua sendo a mesma conta
+// (o save do jogo não tem a senha: a leitura chega sem ela, ou com ela vazia)
+r = store.mesclar([conta({ email: 'nova.conta@buslink24.com', uid: 'U77', nick: 'NovaConta', atualizadoEm: 7000, pw: '', supremos: { itens: 1, herois: 0, total: 1 } })]);
+assert.strictEqual(r.resumo.total, 1, 'a conta manual e a auditada são a mesma linha');
+assert.strictEqual(r.registros[0].uid, 'U77');
+assert.strictEqual(r.registros[0].nick, 'NovaConta');
+assert.strictEqual(r.registros[0].pw, 'senhaNova', 'a senha digitada na mão não se perde na auditoria');
+assert.strictEqual(r.registros[0].fonte, 'manual', 'a marca de "adicionada na mão" fica no arquivo');
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('OK: store da auditoria — import idempotente, dedupe por uid/e-mail, heróis preservados, versão mais nova vence, remoção e recuperação de arquivo corrompido');

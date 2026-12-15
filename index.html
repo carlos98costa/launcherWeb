@@ -92,6 +92,7 @@
       <div class="audit-tools">
         <button id="btnAuditSync" class="btn-mini" type="button" title="Ler a auditoria salva nas abas do jogo abertas no launcher">Puxar das abas</button>
         <button id="btnAuditImport" class="btn-mini" type="button" title="Importar o JSON exportado pelo auditor">Importar JSON</button>
+        <button id="btnAuditNova" class="btn-mini" type="button" title="Adicionar uma conta digitando e-mail e senha — o resto o launcher descobre na primeira auditoria">+ Conta</button>
         <button id="btnAuditExportJson" class="btn-mini" type="button" title="Exportar tudo, incluindo senhas (backup)">Exportar JSON</button>
         <button id="btnAuditExportCsv" class="btn-mini" type="button" title="Exportar planilha, sem senhas">Exportar CSV</button>
         <button id="btnAuditClear" class="btn-mini danger" type="button" title="Apagar todos os registros do painel">Limpar</button>
@@ -280,6 +281,38 @@
       <div class="modal-actions">
         <button type="submit" value="cancel" class="btn-ghost">Cancelar</button>
         <button type="submit" value="save" class="btn-primary">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="novaContaDialog" class="modal">
+    <form method="dialog" id="novaContaForm" class="modal-card" novalidate>
+      <h2>Adicionar conta</h2>
+      <p class="hint">
+        Digite só o <strong>login</strong> e a <strong>senha</strong> do jogo. Nick, uid,
+        heróis, itens e a data de criação o launcher descobre na primeira auditoria.
+      </p>
+
+      <label class="field">
+        <span>E-mail (o login do jogo)</span>
+        <input id="novaContaEmail" type="email" autocomplete="off" spellcheck="false" placeholder="conta@exemplo.com" />
+      </label>
+
+      <label class="field">
+        <span>Senha</span>
+        <input id="novaContaSenha" type="password" autocomplete="new-password" />
+      </label>
+
+      <label class="field checkbox">
+        <input type="checkbox" id="novaContaAuditar" checked />
+        <span>Já deixar marcada para auditar (pega o perfil, o correio e os baús)</span>
+      </label>
+
+      <p class="hint" id="novaContaErro" hidden></p>
+
+      <div class="modal-actions">
+        <button type="submit" value="cancelar" class="btn-ghost">Cancelar</button>
+        <button type="submit" value="salvar" class="btn-primary">Adicionar</button>
       </div>
     </form>
   </dialog>

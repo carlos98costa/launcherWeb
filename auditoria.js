@@ -56,6 +56,13 @@
     empty: document.getElementById('auditEmpty'),
     file: document.getElementById('auditFile'),
     btnImport: document.getElementById('btnAuditImport'),
+    btnNovaConta: document.getElementById('btnAuditNova'),
+    novaContaDialog: document.getElementById('novaContaDialog'),
+    novaContaForm: document.getElementById('novaContaForm'),
+    novaContaEmail: document.getElementById('novaContaEmail'),
+    novaContaSenha: document.getElementById('novaContaSenha'),
+    novaContaAuditar: document.getElementById('novaContaAuditar'),
+    novaContaErro: document.getElementById('novaContaErro'),
     btnSync: document.getElementById('btnAuditSync'),
     btnJson: document.getElementById('btnAuditExportJson'),
     btnCsv: document.getElementById('btnAuditExportCsv'),
@@ -1876,6 +1883,65 @@
     if (resumoImport.ignorados) partes.push(resumoImport.ignorados + ' ignorada(s)');
     return partes.length ? partes.join(' · ') : 'nada mudou';
   }
+
+  /**
+   * Adicionar conta na mão: o usuário digita só e-mail e senha. O resto (nick, uid,
+   * heróis, itens, data de criação) vem sozinho na primeira auditoria, que lê o save
+   * do jogo na aba da conta.
+   */
+  function abrirNovaConta() {
+    el.novaContaErro.hidden = true;
+    el.novaContaErro.textContent = '';
+    el.novaContaEmail.value = '';
+    el.novaContaSenha.value = '';
+    el.novaContaAuditar.checked = true;
+    el.novaContaDialog?.showModal();
+    el.novaContaEmail?.focus();
+  }
+
+  el.btnNovaConta?.addEventListener('click', abrirNovaConta);
+
+  el.novaContaForm?.addEventListener('submit', async (evento) => {
+    const acao = (evento.submitter && evento.submitter.value) || 'salvar';
+    if (acao !== 'salvar') return;                       // cancelar: o próprio <dialog> fecha
+
+    const email = String(el.novaContaEmail.value || '').trim().toLowerCase();
+    const pw = String(el.novaContaSenha.value || '');
+    const reclamar = (texto, campo) => {
+      evento.preventDefault();                           // não fecha: o usuário corrige e tenta de novo
+      el.novaContaErro.textContent = texto;
+      el.novaContaErro.hidden = false;
+      (campo || el.novaContaSenha).focus();
+    };
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return reclamar('Digite o e-mail que você usa como login no jogo.', el.novaContaEmail);
+    if (pw.length < 4) return reclamar('A senha está curta demais — confira.', el.novaContaSenha);
+
+    const antes = normalizados().find((registro) => registro.email && registro.email.toLowerCase() === email);
+    evento.preventDefault();                             // fecha na mão, quando der certo
+    try {
+      const resultado = await window.launcher.viMerge([{
+        email,
+        pw,
+        fonte: 'manual',
+        criadoEm: (antes && antes.criadoEm) || Date.now(),
+        atualizadoEm: Date.now(),
+      }]);
+      aplicarDados(resultado);
+      if (el.novaContaAuditar.checked) {
+        const nova = normalizados().find((registro) => registro.email && registro.email.toLowerCase() === email);
+        if (nova && nova.chave) estado.selecionados.add(nova.chave);
+      }
+      render();
+      atualizarSelecao();
+      el.novaContaDialog?.close();
+      const marcada = el.novaContaAuditar.checked ? ' e já deixei marcada' : '';
+      toast(antes
+        ? `Conta ${email} atualizada${marcada} — a auditoria completa os dados que faltam`
+        : `Conta ${email} adicionada${marcada} — nick, heróis e itens vêm na primeira auditoria`);
+    } catch (err) {
+      reclamar('Não consegui salvar a conta: ' + ((err && err.message) || err), el.novaContaEmail);
+    }
+  });
 
   async function importarArquivo(arquivo) {
     if (!arquivo) return;

@@ -69,6 +69,9 @@ function mesclarHerois(novos, antigos) {
   });
 }
 
+/** campos que uma leitura vazia não pode apagar (senha, apelido, data de criação…) */
+const CAMPOS_PROTEGIDOS = ['pw', 'nick', 'uid', 'email', 'criadoEm', 'createdAt', 'fonte', 'status'];
+
 /** junta dois registros da mesma conta: o mais novo vence, sem perder dado do antigo */
 function mesclarRegistro(antigo, novo) {
   const base = carimbo(novo) >= carimbo(antigo) ? { ...antigo, ...novo } : { ...novo, ...antigo };
@@ -97,6 +100,14 @@ function mesclarRegistro(antigo, novo) {
   // uid e e-mail que existirem em qualquer das versões sobrevivem
   if (!base.uid && (antigo.uid || novo.uid)) base.uid = antigo.uid || novo.uid;
   if (!base.email && (antigo.email || novo.email)) base.email = antigo.email || novo.email;
+
+  // O jogo não devolve senha, data de criação nem apelido na leitura da aba: um valor
+  // vazio na versão mais nova não pode passar por cima de um preenchido na antiga —
+  // é o caso da conta adicionada na mão (e-mail + senha) que depois é auditada.
+  const vazio = (valor) => valor === undefined || valor === null || valor === '';
+  for (const campo of CAMPOS_PROTEGIDOS) {
+    if (vazio(base[campo]) && !vazio(antigo[campo])) base[campo] = antigo[campo];
+  }
 
   return base;
 }

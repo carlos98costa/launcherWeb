@@ -847,6 +847,71 @@ async function principal() {
   checar('o histórico guarda a rodada cancelada', !!historicoParado && historicoParado.ok >= 1, JSON.stringify(historicoParado && [historicoParado.total, historicoParado.ok, historicoParado.cancelada]));
   await rodar("window.__demora = 0");
 
+  // ── adicionar conta na mão: o usuário digita só e-mail e senha ──
+  await filtrarPor('todos');
+  await rodar("(() => { const s = document.getElementById('auditSearch'); s.value = ''; s.dispatchEvent(new Event('input')); return true; })()");
+  await rodar('new Promise(r => setTimeout(r, 150))');
+
+  await rodar("document.getElementById('btnAuditNova').click()");
+  const dialogoAberto = await rodar("document.getElementById('novaContaDialog').open === true");
+  checar('o formulário de nova conta abre', dialogoAberto === true, String(dialogoAberto));
+
+  // e-mail torto: recusa e não fecha
+  await rodar("(() => { document.getElementById('novaContaEmail').value = 'sem-arroba'; document.getElementById('novaContaSenha').value = 'senha123'; return true; })()");
+  await rodar("document.getElementById('novaContaForm').requestSubmit(document.querySelector('#novaContaForm button[value=salvar]'))");
+  await rodar('new Promise(r => setTimeout(r, 250))');
+  const erroDoForm = await rodar("(() => { const p = document.getElementById('novaContaErro'); return p && !p.hidden ? p.textContent : ''; })()");
+  const continuaAberto = await rodar("document.getElementById('novaContaDialog').open === true");
+  checar('e-mail sem formato é recusado e o formulário continua aberto', /e-mail/i.test(erroDoForm) && continuaAberto === true, erroDoForm + ' | aberto=' + continuaAberto);
+
+  // senha curta: também recusa
+  await rodar("(() => { document.getElementById('novaContaEmail').value = 'ManualDaCasa@buslink24.com'; document.getElementById('novaContaSenha').value = '123'; return true; })()");
+  await rodar("document.getElementById('novaContaForm').requestSubmit(document.querySelector('#novaContaForm button[value=salvar]'))");
+  await rodar('new Promise(r => setTimeout(r, 250))');
+  const erroSenha = await rodar("(() => { const p = document.getElementById('novaContaErro'); return p && !p.hidden ? p.textContent : ''; })()");
+  checar('senha curta é recusada', /senha/i.test(erroSenha), erroSenha);
+
+  // dados bons: guarda e fecha
+  await rodar("(() => { document.getElementById('novaContaEmail').value = 'ManualDaCasa@buslink24.com'; document.getElementById('novaContaSenha').value = 'segredoDaCasa'; const c = document.getElementById('novaContaAuditar'); c.checked = true; c.dispatchEvent(new Event('change')); return true; })()");
+  await rodar("document.getElementById('novaContaForm').requestSubmit(document.querySelector('#novaContaForm button[value=salvar]'))");
+  await rodar('new Promise(r => setTimeout(r, 500))');
+  const fechou = await rodar("document.getElementById('novaContaDialog').open === true");
+  checar('com dados bons o formulário fecha', fechou === false, 'aberto=' + fechou);
+
+  const linhaNova = await rodar("(() => { const l = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /ManualDaCasa/i.test(r.textContent)); return l ? l.textContent.replace(/\\s+/g, ' ').slice(0, 140) : 'sem linha'; })()");
+  checar('a conta nova aparece na lista e ainda sem veredito', /ManualDaCasa/i.test(linhaNova) && /Sem veredito/i.test(linhaNova), linhaNova);
+  const gravada = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros.find((r) => /manualdacasa/i.test(r.email || ''));
+  checar('a conta nova é guardada com a senha digitada', !!gravada && gravada.pw === 'segredoDaCasa' && gravada.fonte === 'manual', JSON.stringify(gravada && [gravada.email, gravada.fonte, gravada.pw]));
+  const marcadaParaAuditar = await rodar("(() => { const l = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /ManualDaCasa/i.test(r.textContent)); const c = l && l.querySelector('.audit-sel'); return !!(c && c.checked); })()");
+  checar('a conta nova já vem marcada para auditar', marcadaParaAuditar === true, String(marcadaParaAuditar));
+
+  // repetir o mesmo e-mail não cria outra conta: só troca a senha
+  const quantasAntes = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros.length;
+  await rodar("document.getElementById('btnAuditNova').click()");
+  await rodar("(() => { document.getElementById('novaContaEmail').value = 'manualdacasa@buslink24.com'; document.getElementById('novaContaSenha').value = 'senhaTrocada'; return true; })()");
+  await rodar("document.getElementById('novaContaForm').requestSubmit(document.querySelector('#novaContaForm button[value=salvar]'))");
+  await rodar('new Promise(r => setTimeout(r, 500))');
+  const registrosDepois = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros;
+  checar('repetir o mesmo e-mail não cria outra conta', registrosDepois.length === quantasAntes, `${quantasAntes} -> ${registrosDepois.length}`);
+  checar('repetir o mesmo e-mail atualiza a senha', (registrosDepois.find((r) => /manualdacasa/i.test(r.email || '')) || {}).pw === 'senhaTrocada', String((registrosDepois.find((r) => /manualdacasa/i.test(r.email || '')) || {}).pw));
+
+  // a auditoria completa o que faltava: nick, uid e o veredito passam a existir
+  await rodar("window.__coletas = []");
+  await rodar("document.getElementById('auditComCorreio').checked = false");
+  await rodar("document.getElementById('btnAuditLimparSel').click()");   // só a conta nova nesta rodada
+  // o jogo de mentira precisa conhecer o login da conta nova (na vida real quem responde é o jogo)
+  const mapaComManual = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros
+    .reduce((acc, r) => { if (r.email) acc[r.email.toLowerCase()] = r.uid || ('UID_' + String(r.email).slice(0, 6).toUpperCase()); return acc; }, {});
+  await rodar('window.__uidPorEmail = ' + JSON.stringify(mapaComManual));
+  const marcouManual = await rodar("(() => { const l = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /ManualDaCasa/i.test(r.textContent)); if (!l) return false; const c = l.querySelector('.audit-sel'); c.checked = true; c.dispatchEvent(new Event('change')); return true; })()");
+  checar('a conta nova pode ser auditada', marcouManual === true, String(marcouManual));
+  await rodar("document.getElementById('btnAuditAuditar').click()");
+  const statusManual = await esperarFila();
+  checar('a conta adicionada na mão é auditada', statusManual.indexOf('fila: 1/1 auditada') === 0, statusManual);
+  const depoisDaAuditoria = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros.find((r) => /manualdacasa/i.test(r.email || ''));
+  checar('a auditoria guardou uid, heróis e contagens da conta nova', !!depoisDaAuditoria && !!depoisDaAuditoria.uid && (depoisDaAuditoria.herois || []).some((h) => h.nome === 'Zephyr') && depoisDaAuditoria.contagens.supremos.total === 2, JSON.stringify(depoisDaAuditoria && [depoisDaAuditoria.uid, (depoisDaAuditoria.herois || []).length, depoisDaAuditoria.contagens]));
+  checar('a senha digitada na mão sobreviveu à auditoria', !!depoisDaAuditoria && depoisDaAuditoria.pw === 'senhaTrocada', String(depoisDaAuditoria && depoisDaAuditoria.pw));
+
   const errosPainel = await rodar("(() => { const t = document.getElementById('auditToast'); return t ? t.textContent : ''; })()");
   if (errosPainel && /Não consegui|Falha/.test(errosPainel)) checar('nenhum erro de painel', false, errosPainel);
 
