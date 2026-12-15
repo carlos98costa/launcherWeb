@@ -177,7 +177,7 @@ async function principal() {
   await rodar("(()=>{const b=document.getElementById('auditSearch');b.value='';b.dispatchEvent(new Event('input'));return true})()");
 
   // importar um arquivo novo pelo input de verdade
-  const novo = { email: 'importada@buslink24.com', pw: 'senhaNova', nick: 'Importada', uid: 'UID_IMPORT', status: 'boa', criadoEm: 1797300000000, atualizadoEm: 1797300000000, contagens: { fonte: 'perfil do jogo', miticos: { itens: 1, herois: 0, total: 1 }, supremos: { itens: 0, herois: 1, total: 1 } }, herois: [{ id: 3, nome: 'Rey', r: 6, raridade: 'Supremo' }] };
+  const novo = { email: 'importada@buslink24.com', pw: 'senhaNova', nick: 'Importada', uid: 'UID_IMPORT', status: 'boa', criadoEm: Date.now() - 10 * 60e3, atualizadoEm: Date.now() - 10 * 60e3, contagens: { fonte: 'perfil do jogo', miticos: { itens: 1, herois: 0, total: 1 }, supremos: { itens: 0, herois: 1, total: 1 } }, herois: [{ id: 3, nome: 'Rey', r: 6, raridade: 'Supremo' }] };
   await rodar(`(() => {
     const dt = new DataTransfer();
     dt.items.add(new File([${JSON.stringify(JSON.stringify([novo]))}], 'auditoria.json', { type: 'application/json' }));
@@ -309,8 +309,8 @@ async function principal() {
     pw: 'senhaDaAba',
     nick: 'VindaDaAba',
     status: 'boa',
-    criadoEm: 1797400000000,
-    atualizadoEm: 1797400000000,
+    criadoEm: Date.now() - 5 * 60e3,
+    atualizadoEm: Date.now() - 5 * 60e3,
     contagens: { fonte: 'perfil do jogo', miticos: { itens: 3, herois: 1, total: 4 }, supremos: { itens: 0, herois: 1, total: 1 } },
     herois: [{ id: 5, nome: 'Elyon', r: 6, raridade: 'Supremo', poder: '1,1K', poderNumero: 1100, poderAproximado: true, potencial: 91, potencialFaixa: 'Fenomenal' }],
   };
@@ -324,7 +324,7 @@ async function principal() {
   checar('aviso de conta nova aparece', /conta\(s\) nova\(s\)/.test(await rodar("(document.getElementById('auditToast') || {}).textContent || ''")));
 
   // a mesma conta empurrada de novo não duplica
-  await naAba(`localStorage.setItem('vi_auditoria', ${JSON.stringify(JSON.stringify([{ ...contaDaAba, atualizadoEm: 1797400001000 }]))})`);
+  await naAba(`localStorage.setItem('vi_auditoria', ${JSON.stringify(JSON.stringify([{ ...contaDaAba, atualizadoEm: Date.now() - 4 * 60e3 }]))})`);
   await new Promise((r) => setTimeout(r, 4200));
   checar('empurrar a mesma conta de novo não duplica', (await rodar("document.querySelectorAll('#auditRows tr.audit-row').length")) === linhasDepois);
 
@@ -428,6 +428,114 @@ async function principal() {
   checar('linha volta ao estado normal depois de parar', !linhaDepoisDeParar.rodando && linhaDepoisDeParar.temPlay, JSON.stringify(linhaDepoisDeParar));
 
   if (errosDoRenderer.length) console.log('console do renderer:', errosDoRenderer.slice(0, 6).join(' || '));
+
+  /* ---- filtros de "quem auditar" e seleção ---- */
+
+  await rodar("(()=>{const b=document.getElementById('auditSearch');b.value='';b.dispatchEvent(new Event('input'));return true})()");
+  const filtrarPor = async (valor) => {
+    await rodar(`(()=>{const s=document.getElementById('auditDados');s.value=${JSON.stringify(valor)};s.dispatchEvent(new Event('change'));return true})()`);
+    await rodar('new Promise(r => setTimeout(r, 60))');
+    return rodar("document.querySelectorAll('#auditRows tr.audit-row').length");
+  };
+  const marcarTodasListadas = async () => {
+    await rodar("(()=>{const c=document.getElementById('auditSelTodas');c.checked=true;c.dispatchEvent(new Event('change'));return true})()");
+    await rodar('new Promise(r => setTimeout(r, 60))');
+    return rodar("document.getElementById('auditSelInfo').textContent");
+  };
+
+  const totalSemFiltro = await filtrarPor('todos');
+  const semItens = await filtrarPor('sem-itens');
+  const nicksSemItens = await rodar("[...document.querySelectorAll('#auditRows tr.audit-row .audit-cell-conta b')].map(b => b.textContent)");
+  const nunca = await filtrarPor('nunca');
+  const semUid = await filtrarPor('sem-uid');
+  checar(
+    'filtro "ainda sem itens lidos" tira quem já tem itens',
+    semItens > 0 && semItens < totalSemFiltro && !nicksSemItens.includes('ThiagoSantos503'),
+    `todos=${totalSemFiltro} sem-itens=${semItens} -> ${nicksSemItens.join(',')}`,
+  );
+  checar('filtro "nunca auditadas" pega só quem não tem veredito', nunca === 2, 'nunca=' + nunca);
+  checar('filtro "sem uid" pega a criação não confirmada', semUid === 1, 'sem-uid=' + semUid);
+
+  // volta para o filtro das "sem itens": o contador de cada filtro foi lido acima
+  await filtrarPor('sem-itens');
+  const infoUma = await marcarTodasListadas();
+  checar('selecionar todas marca exatamente o que está filtrado', infoUma.startsWith(semItens + ' selecionada'), `listadas=${semItens} info=${infoUma}`);
+
+  await filtrarPor('nunca');
+  const infoSoma = await marcarTodasListadas();
+  const totalSelecionado = semItens + nunca;
+  checar('seleção soma através de filtros diferentes', infoSoma.startsWith(totalSelecionado + ' selecionada'), `esperado=${totalSelecionado} info=${infoSoma}`);
+  const rotuloBotao = await rodar("document.getElementById('btnAuditAuditar').textContent");
+  checar('o botão mostra quantas vão ser auditadas', rotuloBotao.includes('Auditar ' + totalSelecionado), rotuloBotao);
+
+  await rodar("document.getElementById('btnAuditLimparSel').click()");
+  await rodar('new Promise(r => setTimeout(r, 60))');
+  checar('limpar seleção zera tudo', /nenhuma selecionada/.test(await rodar("document.getElementById('auditSelInfo').textContent")));
+
+  /* ---- auditar em massa ---- */
+
+  const mapaUid = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros.reduce((acc, r) => {
+    if (r.email) acc[r.email.toLowerCase()] = r.uid || '';
+    return acc;
+  }, {});
+  await rodar(`(() => {
+    window.__uidPorEmail = ${JSON.stringify(mapaUid)};
+    window.__fechadas = [];
+    window.__fichaPara = (uid, email) => ({
+      atualizadoEm: Date.now(),
+      uid,
+      email,
+      nick: 'Reauditada ' + String(uid).slice(-4),
+      status: 'boa',
+      contagens: { fonte: 'perfil do jogo', miticos: { itens: 5, herois: 2, total: 7 }, supremos: { itens: 1, herois: 1, total: 2 } },
+      herois: [{ id: 99, nome: 'Zephyr', r: 6, raridade: 'Supremo', poder: '3,3K', poderNumero: 3300, potencial: 98, potencialFaixa: 'Perfeito' }],
+      itens: [{ id: 55, nome: 'Elmo do Bastião +4', r: 6, raridade: 'Supremo', slot: 'Capacete', refino: 4, linhas: [{ valor: '+555', texto: '+555 Defesa' }], fonte: 'tooltip do jogo' }],
+      itensInventario: 42,
+    });
+    // grade de mentira: cada aba "loga" na conta que o painel mandou e responde à auditoria
+    window.__viGrade = {
+      criarAba: async () => 9,
+      fecharAba: async (id) => { window.__fechadas.push(id); return true; },
+      contasAbertas: () => [1, 2],
+      panePorId: (id) => {
+        let login = '';
+        const pane = { dataset: { account: String(id) }, _urlInput: { value: '' }, _showWebview() {} };
+        pane._webview = {
+          src: '',
+          getURL: () => 'https://valoridle.com.br/',
+          executeJavaScript: async (codigo) => {
+            const c = String(codigo);
+            const acharEmail = /const ALVO = "([^"]*)"/.exec(c);
+            if (acharEmail) login = acharEmail[1].toLowerCase();          // script de login do jogo
+            if (c.includes('ACCT().user.uid')) return window.__uidPorEmail[login] || null;
+            if (c.includes('auditarAgora')) return window.__fichaPara(window.__uidPorEmail[login] || '', login);
+            return null;
+          },
+        };
+        return pane;
+      },
+      webviewDaConta: (id) => window.__viGrade.panePorId(id)._webview,
+    };
+    return true;
+  })()`);
+
+  await filtrarPor('sem-itens');
+  const antesDosFila = await marcarTodasListadas();
+  checar('preparo da fila: contas marcadas', antesDosFila.startsWith(semItens + ' selecionada'), antesDosFila);
+
+  await rodar("document.getElementById('btnAuditAuditar').click()");
+  await rodar('new Promise(r => setTimeout(r, 12000))');
+  const statusFila = await rodar("document.getElementById('auditFilaStatus').textContent");
+  checar('fila termina e informa o resultado', new RegExp('fila: ' + semItens + '/' + semItens + ' auditada').test(statusFila), statusFila);
+  const fechadas = JSON.parse(await rodar('JSON.stringify(window.__fechadas)'));
+  checar('fila fecha a aba de cada conta auditada', fechadas.length === semItens, JSON.stringify(fechadas));
+  checar('fila limpa a seleção das contas já feitas', /nenhuma selecionada/.test(await rodar("document.getElementById('auditSelInfo').textContent")));
+
+  const salvoDepoisDaFila = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros;
+  const reauditadas = salvoDepoisDaFila.filter((r) => r.itensInventario === 42);
+  checar('fila grava os itens lidos de cada conta', reauditadas.length === semItens, 'reauditadas=' + reauditadas.length);
+  checar('fila atualiza heróis e contagens', reauditadas.length > 0 && reauditadas.every((r) => (r.herois || []).some((h) => h.nome === 'Zephyr') && r.contagens.supremos.total === 2), JSON.stringify(reauditadas.map((r) => [r.nick, (r.herois || []).length])));
+  checar('fila libera as abas usadas', !(JSON.parse(fs.readFileSync(path.join(usuarioData, 'config.json'), 'utf8')).contasEmUso || {})['1']);
 
   const errosPainel = await rodar("(() => { const t = document.getElementById('auditToast'); return t ? t.textContent : ''; })()");
   if (errosPainel && /Não consegui|Falha/.test(errosPainel)) checar('nenhum erro de painel', false, errosPainel);

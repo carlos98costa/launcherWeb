@@ -24,6 +24,14 @@
     search: document.getElementById('auditSearch'),
     filtro: document.getElementById('auditStatus'),
     sort: document.getElementById('auditSort'),
+    dados: document.getElementById('auditDados'),
+    selTodas: document.getElementById('auditSelTodas'),
+    selInfo: document.getElementById('auditSelInfo'),
+    btnAuditar: document.getElementById('btnAuditAuditar'),
+    btnCancelarFila: document.getElementById('btnAuditCancelarFila'),
+    btnLimparSel: document.getElementById('btnAuditLimparSel'),
+    fecharAbas: document.getElementById('auditFecharAbas'),
+    filaStatus: document.getElementById('auditFilaStatus'),
     table: document.getElementById('auditTable'),
     rows: document.getElementById('auditRows'),
     empty: document.getElementById('auditEmpty'),
@@ -44,8 +52,12 @@
     atualizadoEm: null,
     busca: '',
     filtro: 'todas',
+    filtroDados: 'todos',
     ordem: 'recentes',
     expandidos: new Set(),
+    selecionados: new Set(),
+    fila: null,
+    filaResumo: '',
     carregando: false,
   };
 
@@ -186,11 +198,33 @@
 
   /* --------------------------- filtros --------------------------- */
 
+  const SETE_DIAS = 7 * 24 * 60 * 60 * 1000;
+
+  /** filtros de "o que já foi lido": é com eles que o usuário escolhe quem auditar de novo */
+  function passaFiltroDados(registro) {
+    const heroisEsperados = registro.miticos.herois + registro.supremos.herois;
+    switch (estado.filtroDados) {
+      case 'sem-itens':
+        return registro.temContagem && registro.itensLidos.length === 0;
+      case 'sem-herois':
+        return heroisEsperados > 0 && registro.heroisLidos.length === 0;
+      case 'nunca':
+        return !registro.temContagem;
+      case 'desatualizadas':
+        return !!registro.atualizadoEm && Date.now() - registro.atualizadoEm > SETE_DIAS;
+      case 'sem-uid':
+        return !registro.uid;
+      default:
+        return true;
+    }
+  }
+
   function filtrar() {
     const busca = estado.busca.trim().toLowerCase();
     let lista = normalizados();
 
     if (estado.filtro !== 'todas') lista = lista.filter((registro) => registro.categoria === estado.filtro);
+    if (estado.filtroDados !== 'todos') lista = lista.filter(passaFiltroDados);
 
     if (busca) {
       lista = lista.filter((registro) =>
@@ -205,6 +239,7 @@
     return lista.sort((a, b) => {
       if (ordem === 'supremos') return b.supremos.total - a.supremos.total || b.miticos.total - a.miticos.total;
       if (ordem === 'miticos') return b.miticos.total - a.miticos.total;
+      if (ordem === 'antigos') return a.atualizadoEm - b.atualizadoEm;
       if (ordem === 'nick') return (a.nick || a.email).localeCompare(b.nick || b.email, 'pt-BR');
       return b.atualizadoEm - a.atualizadoEm;
     });
@@ -488,6 +523,21 @@
       h(
         'tr',
         { class: 'audit-row' + (rodando ? ' is-rodando' : ''), dataset: { chave: registro.chave } },
+        h(
+          'td',
+          { class: 'audit-td-sel' },
+          h('input', {
+            type: 'checkbox',
+            class: 'audit-sel',
+            'aria-label': 'Selecionar ' + (registro.nick || registro.email),
+            checked: estado.selecionados.has(registro.chave),
+            onchange: (evento) => {
+              if (evento.currentTarget.checked) estado.selecionados.add(registro.chave);
+              else estado.selecionados.delete(registro.chave);
+              atualizarSelecao();
+            },
+          }),
+        ),
         h('td', { class: 'audit-cell-expand' },
           h('button', {
             class: 'audit-btn-expand',
@@ -534,10 +584,46 @@
     ];
 
     if (expandido) {
-      linhas.push(h('tr', { class: 'audit-row-detail' }, h('td', { colspan: '8' }, detalheConta(registro))));
+      linhas.push(h('tr', { class: 'audit-row-detail' }, h('td', { colspan: '9' }, detalheConta(registro))));
     }
 
     return linhas;
+  }
+
+  const chavesListadas = () => filtrar().map((registro) => registro.chave);
+
+  function atualizarSelecao() {
+    const lista = chavesListadas();
+    const escolhidas = lista.filter((chave) => estado.selecionados.has(chave)).length;
+
+    if (el.selInfo) {
+      const total = estado.selecionados.size;
+      el.selInfo.textContent = total
+        ? `${total} selecionada(s)` + (escolhidas !== total ? ` (${escolhidas} nesta lista)` : '')
+        : 'nenhuma selecionada';
+      el.selInfo.dataset.tem = total ? '1' : '0';
+    }
+
+    if (el.selTodas) {
+      el.selTodas.checked = lista.length > 0 && escolhidas === lista.length;
+      el.selTodas.indeterminate = escolhidas > 0 && escolhidas < lista.length;
+      el.selTodas.disabled = lista.length === 0;
+    }
+
+    if (el.btnAuditar) {
+      el.btnAuditar.disabled = estado.selecionados.size === 0 || !!estado.fila;
+      el.btnAuditar.textContent = estado.fila
+        ? '↻ auditando…'
+        : `↻ Auditar ${estado.selecionados.size || ''} selecionada(s)`.replace('  ', ' ');
+    }
+    if (el.btnLimparSel) el.btnLimparSel.disabled = estado.selecionados.size === 0 || !!estado.fila;
+    if (el.btnCancelarFila) el.btnCancelarFila.hidden = !estado.fila;
+    if (el.filaStatus) {
+      el.filaStatus.textContent = estado.fila
+        ? `auditando ${estado.fila.passo}/${estado.fila.total}: ${estado.fila.atual}${estado.fila.falhas ? ' · ' + estado.fila.falhas + ' falha(s)' : ''}`
+        : estado.filaResumo || '';
+      el.filaStatus.dataset.ativo = estado.fila ? '1' : '0';
+    }
   }
 
   function render() {
@@ -549,9 +635,11 @@
 
     if (!lista.length) {
       el.empty.textContent = estado.registros.length
-        ? 'Nenhuma conta bate com esse filtro.'
+        ? 'Nenhuma conta bate com esses filtros.'
         : 'Nada por aqui ainda. Clique em “Importar JSON” com o arquivo exportado pelo auditor, ou em “Puxar das abas” com o jogo aberto no launcher.';
     }
+
+    atualizarSelecao();
   }
 
   /* --------------------------- ações --------------------------- */
@@ -584,6 +672,15 @@
     } else {
       acompanharAuditor(false);
       window.dispatchEvent(new Event('resize')); // a grade volta a ter tamanho: recalcula divisórias
+    }
+  }
+
+  /** getURL() estoura se a aba ainda não emitiu dom-ready; aqui isso vira string vazia */
+  function urlDaAba(webview) {
+    try {
+      return (webview && webview.getURL && webview.getURL()) || '';
+    } catch (_) {
+      return '';
     }
   }
 
@@ -789,6 +886,135 @@
     toast(`Aba ${aba} fechada · sem auditoria final${ficha && ficha.erro ? ': ' + ficha.erro : ' (a aba não tem o auditor)'}`, 'erro');
   }
 
+
+  /* ---------------- fila: auditar em massa o que foi selecionado ---------------- */
+
+  const espera = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** espera a conta entrar no jogo (a aba preenche o login sozinha) */
+  async function esperarLogin(webview, uidEsperado, limiteMs) {
+    const inicio = Date.now();
+    let ultimo = null;
+    while (Date.now() - inicio < limiteMs) {
+      try {
+        ultimo = await webview.executeJavaScript(
+          '(window.__VI && window.__VI.ACCT && window.__VI.ACCT().user && window.__VI.ACCT().user.uid) || null',
+          true,
+        );
+      } catch (_) {
+        ultimo = null;
+      }
+      if (ultimo) return ultimo;
+      await espera(1200);
+    }
+    return null;
+  }
+
+  async function lerContaDaAba(webview) {
+    const ficha = await webview.executeJavaScript(
+      '(window.__viAuditor && window.__viAuditor.auditarAgora) ? window.__viAuditor.auditarAgora() : null',
+      true,
+    );
+    if (!ficha) throw new Error('a aba não tem o auditor (página fora do Valor Idle?)');
+    if (ficha.erro) throw new Error(ficha.erro);
+    return ficha;
+  }
+
+  /** abre a conta numa aba, espera o login e audita; devolve a ficha lida */
+  async function auditarUmaConta(registro, { fecharAba: deveFechar, avisar }) {
+    const grade = window.__viGrade;
+    if (!grade) throw new Error('a grade do launcher não respondeu');
+
+    let aba = abaDaConta(registro);
+    if (aba != null && !grade.panePorId(aba)) aba = null;
+    if (aba == null) {
+      aba = abaSemConta();
+      if (aba == null) aba = await grade.criarAba();
+    }
+
+    const pane = grade.panePorId(aba);
+    if (!pane) throw new Error('não consegui preparar a aba ' + aba);
+    const webview = pane._webview;
+    if (!webview) throw new Error('a aba ' + aba + ' não tem navegador');
+
+    const precisaNavegar = !/valoridle\.com\.br/.test(urlDaAba(pane._webview));
+    pane._pendingLogin = { email: registro.email, pw: registro.pw };
+    if (pane._urlInput) pane._urlInput.value = URL_JOGO;
+    if (pane._webview && precisaNavegar) {
+      pane._webview.src = URL_JOGO;
+      pane._showWebview?.();
+    } else if (pane._pendingLogin) {
+      injetarLogin(pane); // já está no jogo: preenche o login na hora
+    }
+    await marcarAba(aba, registro);
+
+    const uid = await esperarLogin(webview, registro.uid, precisaNavegar ? 70000 : 30000);
+    if (!uid) throw new Error('a conta não logou a tempo (aba ' + aba + ')');
+    if (registro.uid && uid !== registro.uid) avisar?.(`atenção: a aba ${aba} logou como ${String(uid).slice(0, 8)}…, não ${String(registro.uid).slice(0, 8)}…`);
+
+    const ficha = await lerContaDaAba(webview);
+    await window.launcher.viMerge([ficha]);
+
+    if (deveFechar) {
+      await grade.fecharAba(aba);
+      await liberarAba(aba);
+    }
+    return ficha;
+  }
+
+  async function auditarSelecionadas() {
+    if (estado.fila) return toast('Já existe uma fila rodando', 'erro');
+    const chaves = [...estado.selecionados];
+    if (!chaves.length) return toast('Selecione as contas primeiro (ou use “selecionar todas”)', 'erro');
+
+    const fecharAbas = !el.fecharAbas || el.fecharAbas.checked;
+    const porChave = new Map(normalizados().map((registro) => [registro.chave, registro]));
+    const alvos = chaves.map((chave) => porChave.get(chave)).filter(Boolean);
+    if (!alvos.length) return toast('As contas selecionadas não estão mais na lista', 'erro');
+
+    estado.fila = { total: alvos.length, passo: 0, feitas: 0, falhas: 0, atual: '', cancelar: false };
+    estado.filaResumo = '';
+    render();
+
+    let auditadas = 0;
+    let falhas = 0;
+    for (const registro of alvos) {
+      if (estado.fila.cancelar) break;
+      estado.fila.passo += 1;
+      estado.fila.atual = registro.nick || registro.email;
+      atualizarSelecao();
+
+      try {
+        await auditarUmaConta(registro, {
+          fecharAba: fecharAbas,
+          avisar: (texto) => toast(texto, 'erro'),
+        });
+        auditadas += 1;
+        estado.selecionados.delete(registro.chave);
+      } catch (err) {
+        falhas += 1;
+        console.warn('[auditoria] falha ao auditar', registro.nick || registro.email, err && err.message);
+      }
+      estado.fila.feitas = auditadas;
+      estado.fila.falhas = falhas;
+      atualizarSelecao();
+      await espera(800);
+    }
+
+    const resumo = `fila: ${auditadas}/${alvos.length} auditada(s)${falhas ? `, ${falhas} falha(s)` : ''}`;
+    estado.fila = null;
+    estado.filaResumo = resumo;
+    await carregar({ dasAbas: false });
+    toast(resumo + (falhas ? ' — veja o console para o motivo' : ''), falhas ? 'erro' : 'ok');
+  }
+
+  function alternarSelecaoTodas(marcar) {
+    const lista = chavesListadas();
+    if (marcar) lista.forEach((chave) => estado.selecionados.add(chave));
+    else lista.forEach((chave) => estado.selecionados.delete(chave));
+    render();
+  }
+
   function injetarLogin(pane) {
     const pendente = pane._pendingLogin;
     pane._pendingLogin = null;
@@ -928,7 +1154,7 @@
 
   async function puxarDasAbas({ silencioso = false } = {}) {
     const abas = [...document.querySelectorAll('#grid webview')];
-    const noJogo = abas.filter((webview) => /valoridle\.com\.br/.test(webview.getURL?.() || ''));
+    const noJogo = abas.filter((webview) => /valoridle\.com\.br/.test(urlDaAba(webview)));
     if (!noJogo.length) {
       if (!silencioso) toast('Nenhuma aba aberta no Valor Idle', 'erro');
       return;
@@ -1075,6 +1301,22 @@
   el.sort?.addEventListener('change', () => {
     estado.ordem = el.sort.value;
     render();
+  });
+  el.dados?.addEventListener('change', () => {
+    estado.filtroDados = el.dados.value;
+    render();
+  });
+  el.selTodas?.addEventListener('change', (evento) => alternarSelecaoTodas(evento.currentTarget.checked));
+  el.btnLimparSel?.addEventListener('click', () => {
+    estado.selecionados.clear();
+    render();
+  });
+  el.btnAuditar?.addEventListener('click', () => void auditarSelecionadas());
+  el.btnCancelarFila?.addEventListener('click', () => {
+    if (!estado.fila) return;
+    estado.fila.cancelar = true;
+    toast('A fila para depois desta conta');
+    atualizarSelecao();
   });
 
   document.addEventListener('keydown', (evento) => {

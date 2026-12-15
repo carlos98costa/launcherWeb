@@ -1,6 +1,8 @@
 'use strict';
 
 /** Contas de exemplo usadas no teste do painel e na prévia visual. */
+const agora = (deslocamentoMs) => Date.now() + deslocamentoMs;
+
 module.exports = {
   FIXTURES: [
   {
@@ -9,8 +11,8 @@ module.exports = {
     nick: 'ThiagoSantos503',
     status: 'ruim',
     criado: true,
-    criadoEm: 1797260130206,
-    atualizadoEm: 1797260185520,
+    criadoEm: agora(-55*60e3),
+    atualizadoEm: agora(-54*60e3),
     uid: 'UID_THIAGO',
     contagens: { fonte: 'perfil do jogo', miticos: { itens: 4, herois: 3, total: 7 }, supremos: { itens: 0, herois: 0, total: 0 } },
     herois: [
@@ -64,8 +66,8 @@ module.exports = {
     nick: 'AmandaRocha391',
     status: 'boa',
     criado: true,
-    criadoEm: 1797260205835,
-    atualizadoEm: 1797260261833,
+    criadoEm: agora(-45*60e3),
+    atualizadoEm: agora(-44*60e3),
     uid: 'UID_AMANDA',
     contagens: { fonte: 'perfil do jogo', miticos: { itens: 10, herois: 1, total: 11 }, supremos: { itens: 1, herois: 1, total: 2 } },
     herois: [
@@ -80,8 +82,8 @@ module.exports = {
     pw: 'senhaTres',
     nick: 'AntigaFormat',
     status: 'ruim',
-    criadoEm: 1797000000000,
-    atualizadoEm: 1797000000000,
+    criadoEm: agora(-3*24*60*60e3),
+    atualizadoEm: agora(-3*24*60*60e3),
     uid: 'UID_ANTIGA',
     miticos: { itens: 5, herois: 1, total: 6 },
     supremos: { itens: 0, herois: 0, total: 0 },
@@ -93,8 +95,8 @@ module.exports = {
     nick: 'ContaParcial',
     status: 'avaliação parcial',
     criado: true,
-    criadoEm: 1797100000000,
-    atualizadoEm: 1797100000000,
+    criadoEm: agora(-2*24*60*60e3),
+    atualizadoEm: agora(-2*24*60*60e3),
     uid: 'UID_PARCIAL',
     contagens: { fonte: 'estado local (perfil indisponível; itens não contados)', miticos: { itens: null, herois: 2, total: null }, supremos: { itens: null, herois: 0, total: null } },
     herois: [{ id: 9, nome: 'Isa', raridade: 'Mítico', r: 5, poder: '811', poderNumero: 811, potencial: 82, potencialFaixa: 'Excelente' }],
@@ -105,8 +107,8 @@ module.exports = {
     nick: 'MarinaSilva162',
     status: 'criação não confirmada',
     criado: null,
-    criadoEm: 1797259464430,
-    atualizadoEm: 1797259464751,
+    criadoEm: agora(-20*60e3),
+    atualizadoEm: agora(-19*60e3),
     erro: 'não logou: Esse nick não é permitido (política). Escolha outro.',
   },
   {
@@ -115,8 +117,8 @@ module.exports = {
     nick: 'JoseRibeiro495',
     status: 'aguardando avaliação',
     criado: true,
-    criadoEm: 1797259607851,
-    atualizadoEm: 1797259616083,
+    criadoEm: agora(-30*60e3),
+    atualizadoEm: agora(-29*60e3),
     uid: 'UID_JOSE',
   },
 ],

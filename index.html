@@ -115,10 +115,31 @@
       </select>
       <select id="auditSort" aria-label="Ordenar">
         <option value="recentes">Mais recentes</option>
+        <option value="antigos">Mais antigos primeiro</option>
         <option value="supremos">Mais supremos</option>
         <option value="miticos">Mais míticos</option>
         <option value="nick">Nick (A-Z)</option>
       </select>
+      <select id="auditDados" aria-label="Filtrar pelo que já foi lido" title="Filtra pelo estado da leitura de cada conta">
+        <option value="todos">Qualquer leitura</option>
+        <option value="sem-itens">Ainda sem itens lidos</option>
+        <option value="sem-herois">Ainda sem heróis lidos</option>
+        <option value="nunca">Nunca auditadas</option>
+        <option value="desatualizadas">Dados com mais de 7 dias</option>
+        <option value="sem-uid">Sem uid (criação não confirmada)</option>
+      </select>
+    </div>
+
+    <div class="audit-bulk">
+      <span id="auditSelInfo" class="audit-bulk-info">nenhuma selecionada</span>
+      <button id="btnAuditAuditar" class="btn-mini primary" type="button" title="Audita as contas selecionadas, uma por aba">↻ Auditar selecionadas</button>
+      <button id="btnAuditCancelarFila" class="btn-mini" type="button" title="Interromper a fila depois da conta atual" hidden>■ Parar fila</button>
+      <button id="btnAuditLimparSel" class="btn-mini" type="button" title="Limpar a seleção">Limpar seleção</button>
+      <label class="audit-bulk-check">
+        <input type="checkbox" id="auditFecharAbas" checked />
+        <span>fechar a aba ao terminar cada conta</span>
+      </label>
+      <span id="auditFilaStatus" class="audit-run-status"></span>
     </div>
 
     <div class="audit-run">
@@ -131,6 +152,7 @@
       <table id="auditTable" class="audit-table" hidden>
         <thead>
           <tr>
+            <th class="audit-th-sel"><input type="checkbox" id="auditSelTodas" aria-label="Selecionar as contas listadas" title="Selecionar todas as contas listadas" /></th>
             <th aria-label="Expandir"></th>
             <th>Conta</th>
             <th>Veredito</th>
