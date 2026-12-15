@@ -6,8 +6,9 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron .",
-    "test": "node auditoria-store.test.js && node auditoria-itens.test.js && electron auditoria-painel.test.js",
+    "test": "node auditoria-store.test.js && node historico-store.test.js && node auditoria-itens.test.js && electron auditoria-painel.test.js",
     "test:store": "node auditoria-store.test.js",
+    "test:historico": "node historico-store.test.js",
     "test:itens": "node auditoria-itens.test.js",
     "test:painel": "electron auditoria-painel.test.js",
     "preview:painel": "electron auditoria-painel.preview.js",
@@ -33,6 +34,7 @@
       "renderer.js",
       "auditoria.js",
       "auditoria-store.js",
+      "historico-store.js",
       "auditoria-ipc.js",
       "extensoes.js",
       "index.html",

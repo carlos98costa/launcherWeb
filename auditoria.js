@@ -35,6 +35,15 @@
     cuponsEditor: document.getElementById('auditCuponsEditor'),
     cuponsTexto: document.getElementById('auditCuponsTexto'),
     cuponsQtd: document.getElementById('auditCuponsQtd'),
+    btnHistorico: document.getElementById('btnAuditHistorico'),
+    histQtd: document.getElementById('auditHistoricoQtd'),
+    historicoBloco: document.getElementById('auditHistorico'),
+    histLista: document.getElementById('histLista'),
+    histResumo: document.getElementById('histResumo'),
+    btnHistAtualizar: document.getElementById('btnHistAtualizar'),
+    btnHistExportar: document.getElementById('btnHistExportar'),
+    btnHistLimpar: document.getElementById('btnHistLimpar'),
+    btnHistFechar: document.getElementById('btnHistFechar'),
     btnCancelarFila: document.getElementById('btnAuditCancelarFila'),
     btnLimparSel: document.getElementById('btnAuditLimparSel'),
     fecharAbas: document.getElementById('auditFecharAbas'),
@@ -65,8 +74,11 @@
     expandidos: new Set(),
     selecionados: new Set(),
     reservadas: new Set(),
+    falhas: [],
     fila: null,
     filaResumo: '',
+    historico: [],
+    histAbertos: new Set(),
     carregando: false,
   };
 
@@ -395,12 +407,13 @@
     return h('div', { class: 'audit-counts' }, h('b', { text: fmtNum(contagem.total) }), h('small', { text: detalhe }));
   }
 
+  /* as mesmas abreviações que o jogo usa na tela do herói */
   const ATRIBUTOS_6 = [
     ['atk', 'ATQ', 'Ataque'],
-    ['as', 'V.ATQ', 'Vel. Ataque'],
-    ['crit', 'CRIT', 'Crítico'],
     ['def', 'DEF', 'Defesa'],
-    ['ms', 'MOV', 'Movimento'],
+    ['as', 'VAT', 'Vel. Ataque'],
+    ['ms', 'VMO', 'Movimento'],
+    ['crit', 'CRT', 'Crítico'],
     ['sup', 'SUP', 'Suporte'],
   ];
 
@@ -419,7 +432,7 @@
         h(
           'span',
           { class: 'audit-atributo' + (dado.principal ? ' is-principal' : ''), title: titulo },
-          h('i', { text: curto }),
+          h('i', { text: dado.curto || curto }),
           h('b', { text: dado.valor == null ? '—' : fmtNum(dado.valor) }),
           dado.itens ? h('small', { text: '+' + fmtNum(dado.itens) }) : null,
         ),
@@ -1052,27 +1065,189 @@
   }
 
 
+  /* ---------------- histórico das rodadas ---------------- */
+
+  /** 8 min 12 s · 45 s · 1,2 s */
+  function fmtDuracao(ms) {
+    const total = Math.max(0, Math.round(Number(ms) || 0));
+    if (total < 1000) return total + ' ms';
+    const s = total / 1000;
+    if (s < 60) return (s < 10 ? s.toFixed(1).replace('.', ',') : Math.round(s)) + ' s';
+    const min = Math.floor(s / 60);
+    const resto = Math.round(s % 60);
+    if (min < 60) return min + ' min' + (resto ? ' ' + resto + ' s' : '');
+    return Math.floor(min / 60) + ' h ' + (min % 60) + ' min';
+  }
+
+  async function carregarHistorico() {
+    try {
+      const dados = await window.launcher.histGet();
+      estado.historico = Array.isArray(dados && dados.execucoes) ? dados.execucoes : [];
+    } catch (err) {
+      console.warn('[auditoria] histórico não carregou:', err && err.message);
+      estado.historico = [];
+    }
+    renderHistorico();
+  }
+
+  async function gravarHistorico(id, dados) {
+    if (!id) return null;
+    try {
+      return await window.launcher.histAtualizar(id, dados);
+    } catch (err) {
+      console.warn('[auditoria] histórico não gravou:', err && err.message);
+      return null;
+    }
+  }
+
+  /** o que a rodada encontrou, em uma linha */
+  function resumoDaRodada(exec) {
+    const partes = [];
+    partes.push(exec.total + ' conta(s)');
+    if (exec.duracao) partes.push(fmtDuracao(exec.duracao));
+    partes.push(exec.ok + ' ok');
+    if (exec.falhas) partes.push(exec.falhas + ' com problema');
+    if (exec.paralelas > 1) partes.push(exec.paralelas + ' abas ao mesmo tempo');
+    if (exec.cancelada) partes.push('cancelada');
+    if (exec.emAndamento) partes.push('em andamento');
+    return partes.join(' · ');
+  }
+
+  function textoDiagnostico(exec, conta) {
+    const linhas = [];
+    linhas.push(`rodada ${exec.tipo} · ${exec.quando} · ${resumoDaRodada(exec)}`);
+    if (exec.observacoes) linhas.push('resumo: ' + exec.observacoes);
+    if (!conta) {
+      for (const c of exec.contas || []) {
+        linhas.push('');
+        linhas.push(linhasDoDiagnostico(c).join('\n'));
+      }
+      return linhas.join('\n');
+    }
+    linhas.push('');
+    linhas.push(linhasDoDiagnostico(conta).join('\n'));
+    return linhas.join('\n');
+  }
+
+  function linhasDoDiagnostico(conta) {
+    const linhas = [];
+    linhas.push(`── ${conta.nick || conta.email} (aba ${conta.aba ?? '—'})`);
+    linhas.push(`resultado: ${conta.ok ? 'ok' : 'FALHOU'} em ${fmtDuracao(conta.duracao)}${conta.fase ? ' · parou em: ' + conta.fase : ''}`);
+    if (conta.resultado) linhas.push('encontrado: ' + conta.resultado);
+    if (conta.achou) linhas.push('números: ' + JSON.stringify(conta.achou));
+    if (conta.erro) linhas.push('erro: ' + conta.erro);
+    if (conta.log && conta.log.length) {
+      linhas.push('logs da aba:');
+      linhas.push(...conta.log.map((l) => '  ' + l));
+    }
+    return linhas;
+  }
+
+  function linhaDaContaNoHistorico(exec, conta) {
+    const detalhes = [];
+    if (conta.resultado) detalhes.push(conta.resultado);
+    if (conta.erro) detalhes.push(conta.erro);
+    if (conta.achou && conta.achou.supremos != null) {
+      detalhes.push(`supremos ${conta.achou.supremos} · míticos ${conta.achou.miticos} · ${conta.achou.itens} item(ns) lido(s)`);
+    }
+    return h(
+      'div',
+      { class: 'audit-hist-conta' + (conta.ok ? '' : ' is-falha') },
+      h('span', { class: 'audit-hist-marca', text: conta.ok ? '✓' : '✕' }),
+      h('b', { class: 'audit-hist-nick', text: conta.nick || conta.email || conta.chave || '(conta)' }),
+      h('span', { class: 'audit-hist-tempo', text: fmtDuracao(conta.duracao) }),
+      h('span', { class: 'audit-hist-detalhe', text: detalhes.join(' — ') }),
+      h('button', { class: 'btn-mini', type: 'button', title: 'Copiar o diagnóstico desta conta (erro + logs)', text: '⧉', onclick: () => void copiar(textoDiagnostico(exec, conta), 'diagnóstico copiado') }),
+      conta.erro && conta.log && conta.log.length
+        ? h('pre', { class: 'audit-hist-log', text: conta.log.slice(-12).join('\n') })
+        : null,
+    );
+  }
+
+  function cartaoDaRodada(exec) {
+    const aberto = estado.histAbertos.has(exec.id);
+    return h(
+      'div',
+      { class: 'audit-hist-card' + (exec.falhas ? ' tem-falha' : '') + (exec.emAndamento ? ' is-rodando' : '') },
+      h(
+        'button',
+        {
+          class: 'audit-hist-cabec',
+          type: 'button',
+          onclick: () => {
+            if (estado.histAbertos.has(exec.id)) estado.histAbertos.delete(exec.id);
+            else estado.histAbertos.add(exec.id);
+            renderHistorico();
+          },
+        },
+        h('span', { class: 'audit-hist-seta', text: aberto ? '▾' : '▸' }),
+        h('b', { text: (exec.tipo === 'cupons' ? '🎟 ' : '↻ ') + (exec.oQue || 'Rodada') }),
+        h('span', { class: 'audit-hist-quando', text: exec.quando }),
+        h('span', { class: 'audit-hist-resumo' + (exec.falhas ? ' is-ruim' : ' is-ok'), text: resumoDaRodada(exec) }),
+      ),
+      aberto
+        ? h(
+            'div',
+            { class: 'audit-hist-corpo' },
+            ...(exec.contas || []).map((conta) => linhaDaContaNoHistorico(exec, conta)),
+            h(
+              'div',
+              { class: 'audit-hist-acoes' },
+              h('button', { class: 'btn-mini', type: 'button', text: '⧉ copiar tudo', onclick: () => void copiar(textoDiagnostico(exec), 'diagnóstico da rodada copiado') }),
+            ),
+          )
+        : null,
+    );
+  }
+
+  function renderHistorico() {
+    if (el.histQtd) el.histQtd.textContent = String(estado.historico.length);
+    if (!el.histLista) return;
+    if (!estado.historico.length) {
+      el.histLista.replaceChildren(
+        h('p', { class: 'audit-hist-vazio', text: 'Nenhuma rodada registrada ainda. Rode “Auditar selecionadas” ou “Resgatar cupons” que o histórico aparece aqui — com tempo, resultado e os logs de quem falhou.' }),
+      );
+      return;
+    }
+    el.histLista.replaceChildren(...estado.historico.slice(0, 25).map(cartaoDaRodada));
+  }
+
   /* ---------------- fila: auditar em massa o que foi selecionado ---------------- */
 
   const espera = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  /** espera a conta entrar no jogo (a aba preenche o login sozinha) */
-  async function esperarLogin(webview, uidEsperado, limiteMs) {
-    const inicio = Date.now();
-    let ultimo = null;
-    while (Date.now() - inicio < limiteMs) {
+  /**
+   * Espera a conta entrar no jogo. O jogo não expõe API em window (não existe
+   * `window.__VI`: conferi na página e no bundle), então a sessão é lida do próprio
+   * save do jogo em localStorage, pela função `sessao()` do auditor injetado.
+   */
+  const SONDAS_SESSAO = [
+    '(window.__viAuditor && window.__viAuditor.sessao) ? window.__viAuditor.sessao() : null',
+    // reserva: alguns clientes antigos expunham __VI — se voltar a existir, também serve
+    '(function () { var V = window.__VI; if (!V || !V.ACCT || !V.ACCT().user) return null; return { uid: V.ACCT().user.uid }; })()',
+  ];
+
+  async function sessaoDa(webview) {
+    for (const sonda of SONDAS_SESSAO) {
       try {
-        ultimo = await webview.executeJavaScript(
-          '(window.__VI && window.__VI.ACCT && window.__VI.ACCT().user && window.__VI.ACCT().user.uid) || null',
-          true,
-        );
-      } catch (_) {
-        ultimo = null;
-      }
-      if (ultimo) return ultimo;
-      await espera(1200);
+        const achado = await webview.executeJavaScript(`(${sonda})`, true);
+        if (achado && achado.uid) return achado;
+      } catch (_) {}
     }
     return null;
+  }
+
+  async function esperarLogin(webview, uidEsperado, limiteMs) {
+    const inicio = Date.now();
+    let visto = null;
+    while (Date.now() - inicio < limiteMs) {
+      const sessao = await sessaoDa(webview);
+      visto = sessao && sessao.uid ? sessao : visto;
+      if (visto && (!uidEsperado || visto.uid === uidEsperado)) return visto.uid;
+      await espera(1200);
+    }
+    // logou com outra conta da esperada: devolve o que existe para o chamador decidir
+    return visto ? visto.uid : null;
   }
 
   async function lerContaDaAba(webview) {
@@ -1090,7 +1265,34 @@
    * entrega a webview para o trabalho pedido (auditar, resgatar cupons…) e, se for
    * o caso, fecha a aba. A reserva é liberada mesmo quando algo falha.
    */
-  async function comContaAberta(registro, { fecharAba: deveFechar, avisar }, trabalho) {
+  /** guarda as últimas mensagens da aba (jogo + auditor) para o histórico */
+  function capturarConsole(webview, diag) {
+    const aoLogar = (evento) => {
+      const texto = String((evento && (evento.message || evento.text)) || '').trim();
+      if (!texto) return;
+      const nivel = (evento && (evento.level || evento.severity)) || 'log';
+      diag.log.push('[' + nivel + '] ' + texto);
+      if (diag.log.length > 80) diag.log.shift();
+    };
+    try {
+      webview.addEventListener('console-message', aoLogar);
+    } catch (_) {}
+    return {
+      remover() {
+        try {
+          webview.removeEventListener('console-message', aoLogar);
+        } catch (_) {}
+      },
+    };
+  }
+
+  /** anota em que fase a conta está (aparece no histórico quando falha) */
+  function fase(diag, qual) {
+    if (diag) diag.fase = qual;
+  }
+
+  async function comContaAberta(registro, { fecharAba: deveFechar, avisar, diag }, trabalho) {
+    fase(diag, 'preparando');
     const grade = window.__viGrade;
     if (!grade) throw new Error('a grade do launcher não respondeu');
 
@@ -1102,11 +1304,17 @@
       reservou = true;
     }
 
+    let captura = null;
+    let webview = null;
     try {
       const pane = grade.panePorId(aba);
       if (!pane) throw new Error('não consegui preparar a aba ' + aba);
-      const webview = pane._webview;
+      webview = pane._webview;
       if (!webview) throw new Error('a aba ' + aba + ' não tem navegador');
+      if (diag) {
+        diag.aba = aba;
+        captura = capturarConsole(webview, diag);
+      }
 
       const precisaNavegar = !/valoridle\.com\.br/.test(urlDaAba(webview));
       pane._pendingLogin = { email: registro.email, pw: registro.pw };
@@ -1119,22 +1327,92 @@
       }
       await marcarAba(aba, registro);
 
+      fase(diag, 'login');
       const uid = await esperarLogin(webview, registro.uid, precisaNavegar ? 70000 : 30000);
       if (!uid) throw new Error('a conta não logou a tempo (aba ' + aba + ')');
       if (registro.uid && uid !== registro.uid) {
         avisar?.(`atenção: a aba ${aba} logou como ${String(uid).slice(0, 8)}…, não ${String(registro.uid).slice(0, 8)}…`);
       }
 
+      fase(diag, 'lendo');
       const ficha = await trabalho(webview, aba, uid);
 
       if (deveFechar) {
+        fase(diag, 'fechando');
         await grade.fecharAba(aba);
         await liberarAba(aba);
       }
       return ficha;
+    } catch (err) {
+      // falhou em qualquer fase: leva junto o que o auditor anotou na aba
+      if (diag && webview) {
+        const linhas = await logDoAuditor(webview);
+        for (const linha of linhas) diag.log.push('[auditor] ' + linha);
+      }
+      throw err;
     } finally {
+      if (captura) captura.remover();
       if (reservou) liberarReserva(aba);
     }
+  }
+
+  /** o que contar no histórico sobre uma conta */
+  function resumirConta(registro, { inicio, fim, ok, ficha, erro, diag }) {
+    const base = {
+      chave: registro.chave,
+      nick: registro.nick,
+      email: registro.email,
+      uid: registro.uid,
+      inicio,
+      fim,
+      ok,
+      aba: (diag && diag.aba) != null ? diag.aba : null,
+      fase: (diag && diag.fase) || '',
+      log: (diag && diag.log) || [],
+    };
+    if (!ok) return { ...base, erro: erro || 'não deu para auditar' };
+
+    const contagens = ficha && ficha.contagens ? ficha.contagens : null;
+    const itens = Array.isArray(ficha && ficha.itens) ? ficha.itens : [];
+    const herois = Array.isArray(ficha && ficha.herois) ? ficha.herois : [];
+    const cupons = ficha && ficha.cupons && typeof ficha.cupons === 'object' ? ficha.cupons : null;
+    const cuponsOk = cupons ? Object.keys(cupons).filter((c) => cupons[c] && cupons[c].r === 'ok').length : null;
+
+    let resultado;
+    if (cupons && !contagens) {
+      resultado = `cupons: ${cuponsOk} resgatado(s)` + (ficha.cuponsNovos ? ` (${ficha.cuponsNovos} novo(s) agora)` : '');
+    } else {
+      const supremos = contagens && contagens.supremos ? contagens.supremos.total : null;
+      resultado =
+        (ficha && ficha.status ? ficha.status : 'lida') +
+        (supremos != null ? ` · ${supremos} supremo(s)` : '') +
+        (contagens && contagens.miticos && contagens.miticos.total != null ? ` · ${contagens.miticos.total} mítico(s)` : '') +
+        ` · ${itens.length} item(ns) · ${herois.length} herói(s) na ficha`;
+    }
+
+    return {
+      ...base,
+      resultado,
+      achou: {
+        supremos: contagens && contagens.supremos ? contagens.supremos.total : null,
+        miticos: contagens && contagens.miticos ? contagens.miticos.total : null,
+        itens: itens.length,
+        herois: herois.length,
+        cupons: cuponsOk,
+      },
+    };
+  }
+
+  /** últimas linhas que o auditor anotou dentro da aba (ajuda a explicar a falha) */
+  async function logDoAuditor(webview, quantas = 25) {
+    try {
+      const estadoAba = await webview.executeJavaScript(
+        '(window.__viAuditor && window.__viAuditor.estado) ? window.__viAuditor.estado(' + quantas + ') : null',
+        true,
+      );
+      if (estadoAba && Array.isArray(estadoAba.log)) return estadoAba.log;
+    } catch (_) {}
+    return [];
   }
 
   /** audita a conta (perfil + heróis + itens) e grava */
@@ -1195,7 +1473,31 @@
       cancelar: false,
     };
     estado.filaResumo = '';
+    estado.falhas = [];
     render();
+
+    // histórico: a rodada é aberta já gravada, para sobreviver a uma queda no meio
+    const contasDaCorrida = [];
+    let corrida = null;
+    try {
+      corrida = await window.launcher.histIniciar({
+        tipo: comCupons ? 'cupons' : 'auditar',
+        oQue: comCupons ? 'Resgate de cupons' : 'Auditoria',
+        total: alvos.length,
+        paralelas,
+        inicio: Date.now(),
+      });
+    } catch (err) {
+      console.warn('[auditoria] histórico não abriu:', err && err.message);
+    }
+    const salvarCorrida = async (extra = {}) => {
+      if (!corrida) return;
+      try {
+        await window.launcher.histAtualizar(corrida.id, { contas: contasDaCorrida.slice(), ...extra });
+      } catch (err) {
+        console.warn('[auditoria] histórico não gravou:', err && err.message);
+      }
+    };
 
     let auditadas = 0;
     let falhas = 0;
@@ -1209,17 +1511,28 @@
         estado.fila.atual.add(rotulo);
         atualizarSelecao();
 
+        const inicioConta = Date.now();
+        const diag = { fase: 'preparando', aba: null, log: [] };
+        estado.diagAtual = diag;
+
         try {
-          await trabalhar(registro, {
+          const ficha = await trabalhar(registro, {
             fecharAba: fecharAbas,
             avisar: (texto) => toast(texto, 'erro'),
+            diag,
           });
           auditadas += 1;
           estado.selecionados.delete(registro.chave);
+          contasDaCorrida.push(resumirConta(registro, { inicio: inicioConta, fim: Date.now(), ok: true, ficha, diag }));
         } catch (err) {
           falhas += 1;
-          console.warn('[auditoria] falha ao auditar', rotulo, err && err.message);
+          const erro = String((err && err.message) || err);
+          estado.falhas.push({ chave: registro.chave, nick: rotulo, fase: diag.fase || '', erro });
+          if (estado.falhas.length > 60) estado.falhas.shift();
+          contasDaCorrida.push(resumirConta(registro, { inicio: inicioConta, fim: Date.now(), ok: false, erro, diag }));
+          console.warn('[auditoria] falha ao auditar', rotulo, erro);
         }
+        await salvarCorrida({ ok: auditadas, falhas });
 
         estado.fila.ativas -= 1;
         estado.fila.atual.delete(rotulo);
@@ -1232,10 +1545,14 @@
 
     await Promise.all(Array.from({ length: paralelas }, trabalhador));
 
+    const cancelada = !!estado.fila.cancelar;
     const resumo =
       `fila: ${auditadas}/${alvos.length} ${comCupons ? 'com cupons rodados' : 'auditada(s)'}` +
       `${falhas ? `, ${falhas} falha(s)` : ''}` +
-      (paralelas > 1 ? ` · ${paralelas} abas ao mesmo tempo` : '');
+      (paralelas > 1 ? ` · ${paralelas} abas ao mesmo tempo` : '') +
+      (cancelada ? ' · cancelada' : '');
+    await salvarCorrida({ fim: Date.now(), ok: auditadas, falhas, cancelada, observacoes: resumo });
+    await carregarHistorico();
     estado.fila = null;
     estado.filaResumo = resumo;
     await carregar({ dasAbas: false });
@@ -1352,6 +1669,7 @@
       const podado = abasQueMorreram();
       if (podado) await gravarContasEmUso(podado);
       render();
+      void carregarHistorico(); // o histórico acompanha o painel
       if (dados && dados.ilegivel) toast('O arquivo da auditoria estava corrompido — recomeçando do zero', 'erro');
     } catch (err) {
       toast('Não consegui ler a auditoria: ' + err.message, 'erro');
@@ -1396,22 +1714,47 @@
 
     const registros = [];
     let comDados = 0;
+    let semSave = 0;
     for (const webview of noJogo) {
+      // cada aba que tem o auditor responde com a ficha lida do save do jogo
+      let ficha = null;
       try {
-        const bruto = await webview.executeJavaScript(`localStorage.getItem(${JSON.stringify(CHAVE_ABAS)}) || 'null'`, true);
-        if (!bruto || bruto === 'null') continue;
-        const lista = JSON.parse(bruto);
-        if (Array.isArray(lista) && lista.length) {
-          registros.push(...lista);
-          comDados += 1;
-        }
+        ficha = await webview.executeJavaScript(
+          '(window.__viAuditor && window.__viAuditor.auditarAgora) ? window.__viAuditor.auditarAgora() : null',
+          true,
+        );
       } catch (err) {
         console.warn('[auditoria] aba não respondeu:', err && err.message);
       }
+      if (ficha && !ficha.erro && ficha.contagens) {
+        registros.push(ficha);
+        comDados += 1;
+        continue;
+      }
+      // reserva: auditoria antiga gravada no localStorage da aba
+      try {
+        const bruto = await webview.executeJavaScript(`localStorage.getItem(${JSON.stringify(CHAVE_ABAS)}) || 'null'`, true);
+        if (bruto && bruto !== 'null') {
+          const lista = JSON.parse(bruto);
+          if (Array.isArray(lista) && lista.length) {
+            registros.push(...lista);
+            comDados += 1;
+            continue;
+          }
+        }
+      } catch (_) {}
+      semSave += 1;
     }
 
     if (!registros.length) {
-      if (!silencioso) toast(`${noJogo.length} aba(s) no jogo, nenhuma com auditoria salva`, 'erro');
+      if (!silencioso) {
+        toast(
+          semSave
+            ? `${noJogo.length} aba(s) no jogo e nenhuma logada (sem save nesta aba)`
+            : `${noJogo.length} aba(s) no jogo, nenhuma com auditoria`,
+          'erro',
+        );
+      }
       return;
     }
 
@@ -1573,11 +1916,51 @@
     render();
     toast(semDuplicar.length + ' cupom(ns) na lista do launcher');
   });
+  el.btnHistorico?.addEventListener('click', () => {
+    const abrir = el.historicoBloco.hidden;
+    el.historicoBloco.hidden = !abrir;
+    el.btnHistorico.classList.toggle('is-active', abrir);
+    if (abrir) void carregarHistorico();
+  });
+  el.btnHistFechar?.addEventListener('click', () => {
+    el.historicoBloco.hidden = true;
+    el.btnHistorico?.classList.remove('is-active');
+  });
+  el.btnHistAtualizar?.addEventListener('click', () => void carregarHistorico());
+  el.btnHistLimpar?.addEventListener('click', async () => {
+    try {
+      await window.launcher.histLimpar();
+      estado.histAbertos.clear();
+      await carregarHistorico();
+      toast('histórico apagado');
+    } catch (err) {
+      toast('não consegui limpar o histórico: ' + (err && err.message), 'erro');
+    }
+  });
+  el.btnHistExportar?.addEventListener('click', async () => {
+    const conteudo = JSON.stringify({ atualizadoEm: Date.now(), execucoes: estado.historico }, null, 2);
+    const nome = `historico-auditoria-${new Date().toISOString().slice(0, 10)}.json`;
+    try {
+      const r = await window.launcher.histExportFile({ nome, conteudo });
+      if (r && r.salvo) toast('histórico salvo em ' + r.caminho);
+    } catch (err) {
+      toast('não consegui salvar: ' + (err && err.message), 'erro');
+    }
+  });
+
   el.btnCancelarFila?.addEventListener('click', () => {
     if (!estado.fila) return;
     estado.fila.cancelar = true;
     toast('A fila para depois desta conta');
     atualizarSelecao();
+  });
+
+  /** espião para diagnóstico: estado da fila e últimas falhas (também usado nos testes) */
+  window.__painelDebug = () => ({
+    fila: estado.fila,
+    falhas: estado.falhas.slice(-5),
+    selecionados: estado.selecionados.size,
+    diagAtual: estado.diagAtual ? { fase: estado.diagAtual.fase, aba: estado.diagAtual.aba, log: estado.diagAtual.log.slice(-6) } : null,
   });
 
   document.addEventListener('keydown', (evento) => {

@@ -13,6 +13,11 @@ contextBridge.exposeInMainWorld('launcher', {
   viRemove: (ids) => ipcRenderer.invoke('vi:remove', ids),
   viClear: () => ipcRenderer.invoke('vi:clear'),
   viExportFile: (payload) => ipcRenderer.invoke('vi:exportFile', payload),
+  histGet: () => ipcRenderer.invoke('hist:get'),
+  histIniciar: (execucao) => ipcRenderer.invoke('hist:iniciar', execucao),
+  histAtualizar: (id, dados) => ipcRenderer.invoke('hist:atualizar', { id, dados }),
+  histLimpar: () => ipcRenderer.invoke('hist:limpar'),
+  histExportFile: (payload) => ipcRenderer.invoke('hist:exportFile', payload),
   onViAuditoriaAtualizada: (callback) => {
     const listener = (_event, dados) => callback(dados);
     ipcRenderer.on('vi:auditoria-atualizada', listener);

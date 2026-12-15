@@ -363,7 +363,7 @@ async function principal() {
   const chips = await rodar("JSON.stringify([...document.querySelectorAll('#auditRows .audit-atributos .audit-atributo')].map(s => [s.querySelector('i').textContent, s.querySelector('b').textContent, (s.querySelector('small')||{}).textContent || '', s.classList.contains('is-principal')]))");
   const lidos = JSON.parse(chips);
   checar('os 6 atributos do herói aparecem na ficha', lidos.length === 6, chips);
-  checar('atributos com o valor de cada um', JSON.stringify(lidos.map((l) => l[0])) === JSON.stringify(['ATQ', 'V.ATQ', 'CRIT', 'DEF', 'MOV', 'SUP']), chips);
+  checar('atributos com o valor de cada um (abreviações do jogo)', JSON.stringify(lidos.map((l) => l[0])) === JSON.stringify(['ATQ', 'DEF', 'VAT', 'VMO', 'CRT', 'SUP']), chips);
   const atq = lidos.find((l) => l[0] === 'ATQ');
   checar('valor do atributo e bônus dos itens', atq && atq[1] === '412' && atq[2] === '+7' && atq[3] === true, JSON.stringify(atq));
   const sup = lidos.find((l) => l[0] === 'SUP');
@@ -509,7 +509,7 @@ async function principal() {
       atualizadoEm: Date.now(),
       uid,
       email,
-      nick: 'Reauditada ' + String(uid).slice(-4),
+      // sem nick: o auditor real devolve o nome da própria conta
       status: 'boa',
       contagens: { fonte: 'perfil do jogo', miticos: { itens: 5, herois: 2, total: 7 }, supremos: { itens: 1, herois: 1, total: 2 } },
       herois: [{ id: 99, nome: 'Zephyr', r: 6, raridade: 'Supremo', poder: '3,3K', poderNumero: 3300, potencial: 98, potencialFaixa: 'Perfeito' }],
@@ -529,9 +529,12 @@ async function principal() {
           getURL: () => 'https://valoridle.com.br/',
           executeJavaScript: async (codigo) => {
             const c = String(codigo);
+            window.__codigosRecebidos = (window.__codigosRecebidos || []).concat([c.slice(0, 70)]);
             const acharEmail = /const ALVO = "([^"]*)"/.exec(c);
             if (acharEmail) login = acharEmail[1].toLowerCase();          // script de login do jogo
-            if (c.includes('ACCT().user.uid')) return window.__uidPorEmail[login] || null;
+            // o auditor real responde a sessão com um objeto {uid, token}
+            if (c.includes('__viAuditor.sessao')) return login ? { uid: window.__uidPorEmail[login] || '', token: true, quantosSaves: 1 } : null;
+            if (c.includes('ACCT().user.uid')) return { uid: window.__uidPorEmail[login] || '' };
             if (c.includes('resgatarCuponsAgora')) {
               // a lista sai do próprio código que o painel mandou
               const lista = JSON.parse(c.slice(c.indexOf('['), c.lastIndexOf(']') + 1));
@@ -541,7 +544,9 @@ async function principal() {
               // e aqui o teste confere que o nick guardado não é sobrescrito
               return { uid: window.__uidPorEmail[login] || '', email: login, cupons: cupons, cuponsEm: Date.now(), atualizadoEm: Date.now(), tentadosAgora: 3, cuponsNovos: 3 };
             }
+            if (c.includes('__viAuditor.estado')) return { log: ['save lido: 42 herói(s)', 'cupom BETA3K: invalido (Código inválido.)'] };
             if (c.includes('auditarAgora')) {
+              if (login.includes('vindadaaba') && window.__falharDeProposito) return { erro: 'leitura do save falhou: teste de falha proposital' };
               window.__emAndamento += 1;                                   // mede quantas abas leem ao mesmo tempo
               window.__maxParalelo = Math.max(window.__maxParalelo, window.__emAndamento);
               await new Promise((r) => setTimeout(r, 700));
@@ -564,6 +569,10 @@ async function principal() {
 
   await rodar("document.getElementById('btnAuditAuditar').click()");
   await rodar('new Promise(r => setTimeout(r, 12000))');
+  const espião = await rodar("JSON.stringify(window.__painelDebug ? window.__painelDebug() : null)");
+  console.log('depois da fila:', espião);
+  console.log('mapa email→uid:', await rodar("JSON.stringify(window.__uidPorEmail)").then((s) => s));
+  console.log('registros da fila:', JSON.stringify(JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros.map((r) => [r.nick, r.email, r.uid])));
   const statusFila = await rodar("document.getElementById('auditFilaStatus').textContent");
   checar('fila termina e informa o resultado', new RegExp('fila: ' + semItens + '/' + semItens + ' auditada').test(statusFila), statusFila);
   const fechadas = JSON.parse(await rodar('JSON.stringify(window.__fechadas)'));
@@ -630,6 +639,43 @@ async function principal() {
   checar('rodada de cupons não mexe no nick da conta', !!thiagoSalvo && thiagoSalvo.nick === 'ThiagoSantos503', (thiagoSalvo || {}).nick);
   const seloDepois = await rodar("(() => { const b = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /ThiagoSantos503/.test(r.textContent)); return b ? (b.querySelector('.audit-cupom-tag') || {}).className + '|' + (b.querySelector('.audit-cupom-tag') || {}).textContent : ''; })()");
   checar('selo da linha passa a 10/10 depois da rodada', /is-completo\|🎟 10\/10/.test(seloDepois), seloDepois);
+
+
+  /* ---- histórico das rodadas ---- */
+
+  const historico = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-historico.json'), 'utf8')).execucoes;
+  const rodadaAuditoria = historico.find((e) => e.tipo === 'auditar');
+  checar('histórico guarda a rodada de auditoria', !!rodadaAuditoria, JSON.stringify(historico.map((e) => [e.tipo, e.total, e.ok, e.falhas])));
+  checar('histórico diz quantas contas foram auditadas', rodadaAuditoria.ok + rodadaAuditoria.falhas > 0, JSON.stringify({ ok: rodadaAuditoria.ok, falhas: rodadaAuditoria.falhas }));
+  checar('histórico guarda o tempo de cada conta e o total', rodadaAuditoria.duracao > 0 && rodadaAuditoria.contas.every((c) => c.duracao >= 0) && rodadaAuditoria.contas.some((c) => c.duracao > 0), JSON.stringify(rodadaAuditoria.contas.map((c) => [c.nick, c.duracao])));
+  checar('histórico guarda o que a conta tinha', rodadaAuditoria.contas.some((c) => c.ok && c.achou && c.achou.supremos != null && typeof c.resultado === 'string'), JSON.stringify(rodadaAuditoria.contas.slice(0, 2)));
+  checar('histórico marca em andamento e fecha no fim', rodadaAuditoria.emAndamento === false && rodadaAuditoria.fim > rodadaAuditoria.inicio, JSON.stringify([rodadaAuditoria.emAndamento, rodadaAuditoria.fim - rodadaAuditoria.inicio]));
+  checar('histórico guarda quando aconteceu', /T/.test(rodadaAuditoria.quando), rodadaAuditoria.quando);
+
+  // agora uma conta que falha, para o motivo e os logs ficarem registrados
+  await rodar("window.__falharDeProposito = true");
+  await filtrarPor('todos');
+  await rodar("(() => { const s = document.getElementById('auditSearch'); s.value = ''; s.dispatchEvent(new Event('input')); return true; })()");
+  await rodar('new Promise(r => setTimeout(r, 80))');
+  const marcouQuebrada = await rodar("(() => { const b = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /VindaDaAba/.test(r.textContent)); if (!b) return false; const c = b.querySelector('.audit-sel'); c.checked = true; c.dispatchEvent(new Event('change')); return true; })()");
+  checar('preparo da rodada com falha: conta marcada', marcouQuebrada === true, String(marcouQuebrada));
+  await rodar("document.getElementById('btnAuditAuditar').click()");
+  await rodar('new Promise(r => setTimeout(r, 6000))');
+  const historico2 = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-historico.json'), 'utf8')).execucoes;
+  const rodadaFalha = historico2.find((e) => e.falhas > 0);
+  checar('histórico registra a rodada com falha', !!rodadaFalha, JSON.stringify(historico2.map((e) => [e.total, e.ok, e.falhas])));
+  const contaQuebrada = rodadaFalha && rodadaFalha.contas.find((c) => !c.ok);
+  checar('histórico guarda o motivo da falha', contaQuebrada && /teste de falha proposital/.test(contaQuebrada.erro || ''), JSON.stringify(contaQuebrada && contaQuebrada.erro));
+  checar('histórico guarda em que fase parou', contaQuebrada && contaQuebrada.fase === 'lendo', JSON.stringify(contaQuebrada && contaQuebrada.fase));
+  checar('histórico guarda os logs da aba para investigar', contaQuebrada && contaQuebrada.log.some((l) => /save lido/.test(l)), JSON.stringify(contaQuebrada && contaQuebrada.log));
+
+  await rodar("document.getElementById('btnAuditHistorico').click()");
+  await rodar('new Promise(r => setTimeout(r, 500))');
+  checar('histórico aparece no painel', !(await rodar("document.getElementById('auditHistorico').hidden")) && (await rodar("document.querySelectorAll('#histLista .audit-hist-card').length")) > 0, await rodar("document.querySelectorAll('#histLista .audit-hist-card').length"));
+  await rodar("document.querySelector('#histLista .audit-hist-cabec').click()");
+  await rodar('new Promise(r => setTimeout(r, 300))');
+  const linhaComFalha = await rodar("JSON.stringify({contas: document.querySelectorAll('#histLista .audit-hist-conta').length, comFalha: document.querySelectorAll('#histLista .audit-hist-conta.is-falha').length, logs: document.querySelectorAll('#histLista .audit-hist-log').length, copiar: document.querySelectorAll('#histLista .audit-hist-detalhe').length})");
+  checar('histórico aberto mostra conta, falha e logs', JSON.parse(linhaComFalha).comFalha > 0 && JSON.parse(linhaComFalha).logs > 0, linhaComFalha);
 
   const errosPainel = await rodar("(() => { const t = document.getElementById('auditToast'); return t ? t.textContent : ''; })()");
   if (errosPainel && /Não consegui|Falha/.test(errosPainel)) checar('nenhum erro de painel', false, errosPainel);

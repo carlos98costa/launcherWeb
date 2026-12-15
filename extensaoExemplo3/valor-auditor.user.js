@@ -27,6 +27,7 @@
   var L = { n: 4, gap: 15 };
   var MAR = { ativo: 0, i: 0, n: 4, gap: 15, sairTry: 0, ultimo: '' };
   var saida = [];
+  var STATS = ['atk', 'def', 'as', 'ms', 'crit', 'sup']; // ordem dos atributos, igual à do jogo
   // Credenciais ficam em texto puro no armazenamento local deste navegador.
   /* ---------- cupons: o que cada conta já resgatou ----------
      O jogo normaliza o cupom (postCodeNorm: maiúsculas, só letras/números, 4 a 24) e devolve
@@ -289,6 +290,232 @@
     var t = e && e.textContent ? e.textContent.replace(/\s+/g, ' ').trim() : '';
     return t && t.length > 8 ? t.slice(0, 120) : '';
   }
+
+  /* ==========================================================================
+     LEITURA DIRETA DO SAVE DO JOGO (não depende de nenhuma API em window)
+     --------------------------------------------------------------------------
+     O jogo não expõe `window.__VI` (nem nada equivalente): descobri conferindo a
+     página, onde `typeof window.__VI === 'undefined'` e o bundle não tem uma única
+     ocorrência de `__VI`. O que existe é o estado persistido:
+       localStorage['valor-idle-save-v1:<uid>']  → save completo da conta
+       localStorage['rkAt_<uid>']                → token do servidor ("rk")
+     No save:
+       heroes[] → { a: índice em AGENTES, r: raridade, lv, b: [6 atributos base
+                   na ordem de STATS], eq: { slot: idDoItem }, id }
+       items[]  → { id, nm: nome, s: slot, r: raridade, st: { atk, def, … }, eq, rf? }
+     O potencial é a fórmula do próprio jogo (heroPot):
+       100 × Σ peso[papel][atributo] × min(1, base/cap(raridade)) / Σ peso[papel]
+     ========================================================================== */
+  var AGENTES = [
+    ['Isa', 'healer'], ['Mirelle', 'healer'], ['Raga', 'dps'], ['Rey', 'dps'], ['Aeron', 'dps'],
+    ['Brax', 'tank'], ['Kael', 'tank'], ['Thorum', 'tank'], ['Elyon', 'buffer'], ['Seraphine', 'buffer'],
+    ['Corrupt', 'debuffer'], ['Karen', 'debuffer'], ['Koda', 'debuffer'], ['Naja', 'dps']
+  ];
+  var PESOS_PAPEL = {
+    tank: { atk: 0.6, def: 2.2, as: 0.8, ms: 0.4, crit: 0.5, sup: 0.4 },
+    dps: { atk: 2.2, def: 0.5, as: 1.4, ms: 0.4, crit: 1.4, sup: 0.1 },
+    healer: { atk: 0.3, def: 1, as: 0.8, ms: 0.3, crit: 0.3, sup: 2.4 },
+    buffer: { atk: 0.6, def: 0.9, as: 1, ms: 0.3, crit: 0.6, sup: 2 },
+    debuffer: { atk: 0.6, def: 0.9, as: 1, ms: 0.3, crit: 0.6, sup: 2 }
+  };
+  var CAP_RARIDADE = [60, 70, 80, 90, 100, 100, 100];
+  var PRINCIPAL_DO_PAPEL = { tank: 'def', dps: 'atk', healer: 'sup', buffer: 'sup', debuffer: 'sup' };
+  var FAIXAS_POTENCIAL = [[98, 'Perfeito'], [90, 'Fenomenal'], [75, 'Excelente'], [60, 'Ótimo'], [40, 'Bom'], [0, 'Fraco']];
+  var ATRIBUTO_ROTULO = { atk: 'Ataque', def: 'Defesa', as: 'Vel. Ataque', ms: 'Movimento', crit: 'Crítico', sup: 'Suporte' };
+  var ATRIBUTO_CURTO = { atk: 'ATQ', def: 'DEF', as: 'VAT', ms: 'VMO', crit: 'CRT', sup: 'SUP' };
+
+  /** todos os saves presentes nesta aba (o mais recente primeiro) */
+  function lerSaves() {
+    var achados = [], i, chave, m, bruto, uid;
+    for (i = 0; i < localStorage.length; i++) {
+      chave = localStorage.key(i) || '';
+      m = /^valor-idle-save-v1:([^:]+)$/.exec(chave);
+      if (!m) continue;
+      uid = m[1];
+      try { bruto = JSON.parse(localStorage.getItem(chave) || 'null'); } catch (e) { bruto = null; }
+      if (!bruto || typeof bruto !== 'object') continue;
+      achados.push({
+        uid: uid,
+        save: bruto,
+        token: !!localStorage.getItem('rkAt_' + uid),
+        em: Number(bruto.savedAt) || 0
+      });
+    }
+    achados.sort(function (a, b) { return b.em - a.em; });
+    return achados;
+  }
+
+  /** sessão desta aba: o uid do save mais recente (+ se tem token do servidor) */
+  function sessaoDaAba() {
+    var lista = lerSaves();
+    if (!lista.length) return null;
+    return { uid: lista[0].uid, token: lista[0].token, quantosSaves: lista.length, salvosEm: lista[0].em };
+  }
+
+  function papelDoHeroi(h) {
+    var ag = AGENTES[h.a | 0];
+    return ag ? ag[1] : '';
+  }
+
+  function faixaDePotencial(p) {
+    for (var i = 0; i < FAIXAS_POTENCIAL.length; i++) if (p >= FAIXAS_POTENCIAL[i][0]) return FAIXAS_POTENCIAL[i][1];
+    return '';
+  }
+
+  /** o mesmo cálculo de potencial do jogo (heroPot), a partir dos atributos base */
+  function potencialDoHeroi(h) {
+    var papel = papelDoHeroi(h);
+    var pesos = PESOS_PAPEL[papel];
+    if (!pesos) return null;
+    var cap = CAP_RARIDADE[h.r | 0] || 100;
+    var soma = 0, total = 0, i, chave, valor;
+    for (i = 0; i < STATS.length; i++) {
+      chave = STATS[i];
+      valor = Number(h.b && h.b[i]) || 0;
+      soma += pesos[chave] * Math.min(1, valor / cap);
+      total += pesos[chave];
+    }
+    return total ? Math.round((100 * soma) / total) : null;
+  }
+
+  function atributosDoHeroi(h) {
+    var papel = papelDoHeroi(h);
+    var principal = PRINCIPAL_DO_PAPEL[papel] || '';
+    var out = {}, i, chave, valor;
+    for (i = 0; i < STATS.length; i++) {
+      chave = STATS[i];
+      valor = Number(h.b && h.b[i]);
+      out[chave] = {
+        rotulo: ATRIBUTO_ROTULO[chave],
+        curto: ATRIBUTO_CURTO[chave],
+        valor: isFinite(valor) ? valor : null,
+        itens: null,
+        principal: chave === principal
+      };
+    }
+    return out;
+  }
+
+  /** nome do herói que está usando o item (o save guarda eq: { slot: idDoItem }) */
+  function heroiQueUsa(heroisBrutos, idItem) {
+    for (var i = 0; i < heroisBrutos.length; i++) {
+      var eq = heroisBrutos[i] && heroisBrutos[i].eq;
+      if (!eq) continue;
+      for (var slot in eq) if (String(eq[slot]) === String(idItem)) return heroisBrutos[i];
+    }
+    return null;
+  }
+
+  /**
+   * Auditoria lida do save: heróis (com os 6 atributos e o potencial) e itens
+   * míticos/supremos, contagens e capacidades. Sem depender da UI nem de API.
+   */
+  function auditarDoSave(uidPedido) {
+    var lista = lerSaves();
+    if (!lista.length) return null;
+    var escolhido = lista[0], i;
+    if (uidPedido) for (i = 0; i < lista.length; i++) if (lista[i].uid === uidPedido) { escolhido = lista[i]; break; }
+
+    var save = escolhido.save;
+    var heroisBrutos = Array.isArray(save.heroes) ? save.heroes : [];
+    var itensBrutos = Array.isArray(save.items) ? save.items : [];
+    var porId = {};
+    for (i = 0; i < itensBrutos.length; i++) {
+      var it = itensBrutos[i];
+      if (it && it.id != null) porId[String(it.id)] = it;
+    }
+
+    var herois = [], h, ag;
+    for (i = 0; i < heroisBrutos.length; i++) {
+      h = heroisBrutos[i];
+      if (!h) continue;
+      ag = AGENTES[h.a | 0] || ['Herói ' + (h.a | 0), ''];
+      var pot = potencialDoHeroi(h);
+      var equipados = [];
+      for (var slot in (h.eq || {})) {
+        var usado = porId[String(h.eq[slot])];
+        if (usado && (usado.r | 0) >= 5) equipados.push(usado.nm || ('item ' + usado.id));
+      }
+      herois.push({
+        id: h.id,
+        nome: ag[0],
+        papel: ag[1],
+        r: h.r | 0,
+        raridade: RN[h.r | 0] || '',
+        nivel: h.lv | 0,
+        potencial: pot,
+        potencialFaixa: pot == null ? '' : faixaDePotencial(pot),
+        atributos: atributosDoHeroi(h),
+        equipados: equipados,
+        fonte: 'save do jogo'
+      });
+    }
+
+    var itens = [];
+    for (i = 0; i < itensBrutos.length; i++) {
+      var item = itensBrutos[i];
+      if (!item || (item.r | 0) < 5) continue;
+      var dono = heroiQueUsa(heroisBrutos, item.id);
+      var linhas = [];
+      for (var chave in (item.st || {})) {
+        if (!Object.prototype.hasOwnProperty.call(item.st, chave)) continue;
+        var valorStat = Number(item.st[chave]) || 0;
+        linhas.push({ valor: '+' + valorStat, texto: '+' + valorStat + ' ' + (ATRIBUTO_ROTULO[chave] || chave) });
+      }
+      itens.push({
+        id: item.id,
+        nome: item.nm || ('item ' + item.id),
+        slot: item.s || '',
+        r: item.r | 0,
+        raridade: RN[item.r | 0] || '',
+        refino: Number(item.rf) || 0,
+        conjunto: item.set || '',
+        bloqueado: !!item.lk,
+        equipadoEm: dono ? ((AGENTES[dono.a | 0] || ['', ''])[0] + ' · ' + item.s) : '',
+        linhas: linhas,
+        st: item.st || {},
+        fonte: 'save do jogo'
+      });
+    }
+
+    var miticos = { itens: 0, herois: 0, total: 0 };
+    var supremos = { itens: 0, herois: 0, total: 0 };
+    for (i = 0; i < itens.length; i++) {
+      if (itens[i].r === 6) supremos.itens += 1;
+      else if (itens[i].r === 5) miticos.itens += 1;
+    }
+    for (i = 0; i < herois.length; i++) {
+      if (herois[i].r === 6) supremos.herois += 1;
+      else if (herois[i].r === 5) miticos.herois += 1;
+    }
+    miticos.total = miticos.itens + miticos.herois;
+    supremos.total = supremos.itens + supremos.herois;
+
+    return {
+      uid: escolhido.uid,
+      nome: String(save.nick || save.name || (save.prof && (save.prof.nick || save.prof.name)) || ''),
+      tokenServidor: escolhido.token,
+      fonte: 'save do jogo',
+      contagens: { fonte: 'save do jogo', miticos: miticos, supremos: supremos },
+      herois: herois,
+      itens: itens,
+      itensInventario: itensBrutos.length,
+      heroisTotal: heroisBrutos.length,
+      capacidades: { herois: save.heroCap || null, itens: save.invCap || null },
+      equipe: Array.isArray(save.party) ? save.party.slice(0, 12) : [],
+      criada: Number(save.created) || null,
+      salvoEm: Number(save.savedAt) || null,
+      vistoEm: Number(save.lastSeen) || null,
+      baús: save.stats ? {
+        abertos: Number(save.stats.opened) || 0,
+        criticos: Number(save.stats.crits) || 0,
+        monstros: Number(save.stats.kills) || 0,
+        chefes: Number(save.stats.bosses) || 0,
+        tempo: Number(save.stats.play) || null
+      } : null
+    };
+  }
+
   /* ---------- leitura do card do herói (nome, raridade, Poder, Potencial) ---------- */
   var SUFIXOS = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
   function numeroBR(texto) {
@@ -839,14 +1066,16 @@
   /* ---------- gancho para o launcher ---------- */
   window.__viAuditor = {
     versao: 1,
-    estado: function () {
+    /** estado(quantas) devolve as últimas linhas do log do auditor (padrão 10) */
+    estado: function (quantas) {
+      var n = Math.max(1, Math.min(60, parseInt(quantas, 10) || 10));
       return {
         ativo: !!MAR.ativo,
         passo: MAR.i,
         total: MAR.n,
         intervalo: MAR.gap,
         logado: !!(window.__VI && window.__VI.ACCT && window.__VI.ACCT().user),
-        log: saida.slice(0, 10)
+        log: saida.slice(0, n)
       };
     },
     iniciar: function (quantas) {
@@ -863,36 +1092,57 @@
       out('maratona PARADA pelo launcher');
       return 'parada';
     },
-    /** auditoria sob demanda da conta logada nesta aba (usado antes de fechar a aba) */
-    auditarAgora: async function () {
-      var V = window.__VI;
-      if (!V || !V.ACCT || !V.ACCT().user) return { erro: 'sem sessão nesta aba' };
-      var uid = V.ACCT().user.uid;
-      var res = null;
+    /** sessão desta aba lida do save do jogo (o que o launcher usa para saber que logou) */
+    sessao: function () { return sessaoDaAba(); },
+
+    /**
+     * Auditoria sob demanda lendo o save do jogo — é o que o launcher usa em
+     * "Auditar selecionadas" e antes de fechar a aba. Não depende de API do jogo
+     * (o jogo não expõe nenhuma) nem da interface estar aberta.
+     */
+    auditarAgora: async function (uidPedido) {
+      var sessao = sessaoDaAba();
+      if (!sessao) return { erro: 'sem save nesta aba (conta não está logada aqui)' };
+      var ficha = null;
       try {
-        res = await pipeline(true);
+        ficha = auditarDoSave(uidPedido || sessao.uid);
       } catch (e) {
-        return { erro: String((e && e.message) || e) };
+        return { erro: 'leitura do save falhou: ' + ((e && e.message) || e) };
       }
-      if (!res) return { erro: 'a conta mudou durante a leitura' };
+      if (!ficha) return { erro: 'não achei o save desta conta' };
+
+      var supremo = ficha.contagens.supremos.total > 0;
       var bicho = {
-        status: res.supremo ? 'boa' : (res.parcial ? 'avaliação parcial' : 'ruim'),
-        contagens: res.contagens,
-        herois: res.herois || [],
-        itens: res.itens || [],
-        itensInventario: res.itensInventario || 0,
-        erroItens: res.erroItens || null,
-        divergencia: res.divergenciaHerois || null,
-        erroPerfil: res.erroPerfil || null,
-        cupons: res.cupons || cuponsDoRegistro(emailConta),
-        detalhesSupremos: res.sup
+        status: supremo ? 'boa' : 'ruim',
+        contagens: ficha.contagens,
+        herois: ficha.herois,
+        itens: ficha.itens,
+        itensInventario: ficha.itensInventario,
+        erroItens: null,
+        divergencia: null,
+        erroPerfil: null,
+        cupons: cuponsDoRegistro(''),
+        fonte: ficha.fonte,
+        tokenServidor: ficha.tokenServidor,
+        capacidades: ficha.capacidades,
+        baús: ficha.baús,
+        criada: ficha.criada,
+        salvoEm: ficha.salvoEm,
+        vistoEm: ficha.vistoEm,
+        heroisTotal: ficha.heroisTotal,
+        equipe: ficha.equipe,
+        atualizadoEm: Date.now()
       };
-      var usuario = V.ACCT().user;
-      var identidade = { email: usuario.email || '', nick: usuario.name || usuario.nick || '', uid: uid };
-      /* carimbo novo para a fusão no launcher: esta leitura é a mais recente */
-      bicho.atualizadoEm = Date.now();
-      try { salvarRegistro(identidade, bicho); } catch (e) { P('salvar auditoria final: ' + (e && e.message)); }
-      return Object.assign({ uid: uid, email: identidade.email, nick: identidade.nick }, bicho);
+      /* o save não guarda e-mail; o nome vem quando existe. Quem grava é o launcher
+         (o registro local do auditor depende do e-mail, que aqui não temos). */
+      var nome = ficha.nome || '';
+      if (typeof out === 'function') {
+        out('save lido: ' + ficha.heroisTotal + ' herói(s), ' + ficha.itensInventario + ' item(ns) · '
+          + ficha.contagens.supremos.total + ' supremo(s) e ' + ficha.contagens.miticos.total + ' mítico(s)');
+      }
+      var saida = Object.assign({ uid: ficha.uid }, bicho);
+      if (nome) saida.nick = nome;
+      return saida;
     },
     /**
      * Rodada de cupons: tenta só os códigos que ainda não foram resgatados nesta conta.

@@ -56,6 +56,7 @@ PIW-QOL) e recebe o resultado no painel — sem Tampermonkey e sem copiar arquiv
 | **abas ao mesmo tempo** | Quantas contas auditar em paralelo, **sem limite** (padrão 1). O launcher reusa abas livres e cria as que faltarem |
 | **↻ Auditar selecionadas** | Fila: cada conta numa aba própria — entra, audita, grava e fecha a aba (opcional) |
 | **■ Parar fila** | Interrompe a fila depois da conta que está rodando |
+| **🗂 Histórico** | O que aconteceu em cada rodada: tempo, resultado por conta, motivo da falha e os logs da aba |
 | **Rodar 4 contas** / **Parar** | Comanda a maratona na aba em foco e mostra o passo atual ao vivo |
 
 | **Importar JSON** | Lê o arquivo exportado pelo auditor (roda antiga ou de outra máquina) |
@@ -73,6 +74,13 @@ inválido`, `· ainda não tentado`). O filtro **Faltam cupons** isola as contas
 não pegaram tudo, e **🎟 Resgatar cupons** roda a lista nelas — pulando o que já foi resgatado,
 então um cupom novo só é tentado onde ele realmente falta. A lista fica no `config.json`
 (`cupons`), editável pelo botão **🎟 lista (N)**.
+
+O **Histórico** guarda cada rodada (auditoria ou cupons) com: quando começou, quanto durou, quantas
+contas deram certo, o que cada uma tinha (supremos, míticos, itens) e, para quem falhou, em que
+fase parou (preparando → login → lendo → fechando), o motivo e **os logs da aba** (o `[VI aud]` do
+auditor e o console do jogo). Cada conta tem um botão para copiar o diagnóstico inteiro, e a rodada
+inteira também. O arquivo é `valor-historico.json`, ao lado da auditoria, e guarda as 60 últimas
+rodadas.
 
 Sobre o paralelismo: o campo **não tem teto** — pedindo 20, ele abre 20. Cada aba é um
 navegador inteiro, então o limite prático é a memória da máquina (acima de 12 o painel avisa).

@@ -138,6 +138,7 @@
       <button id="btnAuditLimparSel" class="btn-mini" type="button" title="Limpar a seleção">Limpar seleção</button>
       <button id="btnAuditCupons" class="btn-mini" type="button">🎟 Resgatar cupons</button>
       <button id="btnAuditCuponsEditor" class="btn-mini" type="button" title="Editar a lista de cupons do launcher">🎟 lista (<span id="auditCuponsQtd">10</span>)</button>
+      <button id="btnAuditHistorico" class="btn-mini" type="button" title="Ver o que aconteceu nas rodadas: tempo, resultado e os logs de quem falhou">🗂 Histórico (<span id="auditHistoricoQtd">0</span>)</button>
       <label class="audit-bulk-check" title="Quantas contas auditar ao mesmo tempo. Sem limite: o launcher cria as abas que faltarem.">
         <input type="number" id="auditParalelas" class="audit-num" min="1" step="1" value="1" aria-label="Quantas abas ao mesmo tempo" />
         <span>abas ao mesmo tempo (sem limite)</span>
@@ -157,6 +158,18 @@
         <button id="btnAuditCuponsFechar" class="btn-mini" type="button">Fechar</button>
       </div>
     </div>
+
+    <section id="auditHistorico" class="audit-historico" hidden>
+      <div class="audit-historico-topo">
+        <b>Histórico das rodadas</b>
+        <span id="histResumo" class="audit-historico-sub"></span>
+        <button id="btnHistAtualizar" class="btn-mini" type="button">↻ Atualizar</button>
+        <button id="btnHistExportar" class="btn-mini" type="button">Exportar JSON</button>
+        <button id="btnHistLimpar" class="btn-mini danger" type="button">Limpar histórico</button>
+        <button id="btnHistFechar" class="btn-mini" type="button">Fechar</button>
+      </div>
+      <div id="histLista" class="audit-historico-lista"></div>
+    </section>
 
     <div class="audit-run">
       <button id="btnAuditRodar" class="btn-mini primary" type="button" title="Cria e avalia 4 contas na aba em foco — 4 é o limite por rede">▶ Rodar 4 contas</button>
