@@ -79,7 +79,10 @@ app.whenReady().then(async () => {
   );
   await janela.webContents.executeJavaScript('new Promise(r => setTimeout(r, 2500))', true); // aba carrega e o auditor entra
   await janela.webContents.executeJavaScript("document.getElementById('btnAudit').click()", true);
-  await janela.webContents.executeJavaScript("document.querySelectorAll('#auditRows .audit-btn-expand')[0].click()", true);
+  await janela.webContents.executeJavaScript(
+    "(() => { const b = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /ThiagoSantos503/.test(r.textContent)); if (b) b.querySelector('.audit-btn-expand').click(); return true; })()",
+    true,
+  );
   await janela.webContents.executeJavaScript('new Promise(r => setTimeout(r, 900))', true); // deixa o status da maratona responder
 
   const imagem = await janela.webContents.capturePage();

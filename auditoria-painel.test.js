@@ -83,6 +83,12 @@ async function principal() {
     },
   });
 
+  // erros do renderer aparecem no relatório em vez de sumirem
+  const errosDoRenderer = [];
+  janela.webContents.on('console-message', (_evento, nivel, mensagem) => {
+    if (/error|Erro|Error/.test(String(mensagem)) || nivel === 3) errosDoRenderer.push(String(mensagem));
+  });
+
   await janela.loadFile(path.join(__dirname, 'index.html'));
   const rodar = (codigo) => janela.webContents.executeJavaScript(codigo, true);
   await rodar('new Promise(r => setTimeout(r, 400))');
@@ -335,6 +341,93 @@ async function principal() {
 
   aba.destroy();
   servidor.close();
+
+  /* ---- itens na ficha da conta ---- */
+
+  await rodar("(()=>{const b=document.getElementById('auditSearch');b.value='thiago';b.dispatchEvent(new Event('input'));return true})()");
+  await rodar('new Promise(r => setTimeout(r, 120))');
+  await rodar("(() => { const jaAberto = [...document.querySelectorAll('#auditRows tr.audit-row-detail')].some((r) => /Espada e Escudo/.test(r.textContent)); if (!jaAberto) document.querySelector('#auditRows .audit-btn-expand').click(); return true; })()");
+  await rodar('new Promise(r => setTimeout(r, 150))');
+
+  const itensDoDetalhe = await rodar("[...document.querySelectorAll('#auditRows .audit-item')].map(i => i.querySelector('.audit-item-nome').textContent)");
+  checar('itens supremos/míticos aparecem na ficha', itensDoDetalhe.includes('Espada e Escudo +7') && itensDoDetalhe.includes('Diadema Arcano'), itensDoDetalhe.join(','));
+  const linhasDoItem = await rodar("[...document.querySelectorAll('#auditRows .audit-item-linhas')].map(i => i.textContent)");
+  checar('atributos do item vêm do texto do jogo', linhasDoItem.some((t) => t.includes('+412 Ataque') && t.includes('+318 Defesa')), linhasDoItem.join(' | '));
+  const equipados = await rodar("[...document.querySelectorAll('#auditRows .audit-item-eq')].map(i => i.textContent)");
+  checar('item mostra em qual herói está equipado', equipados.some((t) => t.includes('Brax')), equipados.join(','));
+  const titulosItens = await rodar("[...document.querySelectorAll('#auditRows .audit-itens .audit-herois-titulo')].map(i => i.textContent)");
+  checar('itens separados por raridade', titulosItens.some((t) => /Itens supremos \(1\)/.test(t)) && titulosItens.some((t) => /Itens míticos \(1\)/.test(t)), titulosItens.join(' | '));
+  const itensDoHeroi = await rodar("[...document.querySelectorAll('#auditRows .audit-hero-itens')].map(i => i.textContent)");
+  checar('herói lista os itens que está usando', itensDoHeroi.some((t) => t.includes('Espada e Escudo +7')), itensDoHeroi.join(','));
+  const rodape = await rodar("(document.querySelector('#auditRows .audit-itens-rodape') || {}).textContent || ''");
+  checar('rodapé diz o tamanho do inventário', /24/.test(rodape), rodape);
+
+  /* ---- play / parar por conta ---- */
+
+  await rodar("(()=>{const b=document.getElementById('auditSearch');b.value='';b.dispatchEvent(new Event('input'));return true})()");
+  // a grade do launcher é substituída por uma de mentira: aqui só interessa o painel falando com ela
+  await rodar(`(() => {
+    window.__fichaFalsa = {
+      atualizadoEm: Date.now(),
+      uid: 'UID_PARCIAL',
+      email: 'parcial@buslink24.com',
+      nick: 'ContaParcial',
+      status: 'boa',
+      contagens: { fonte: 'perfil do jogo', miticos: { itens: 4, herois: 1, total: 5 }, supremos: { itens: 2, herois: 1, total: 3 } },
+      herois: [{ id: 47, nome: 'Naja', r: 6, raridade: 'Supremo', poder: '2,1K', poderNumero: 2100, potencial: 96, potencialFaixa: 'Perfeito' }],
+      itens: [{ id: 7, nome: 'Anel de Safira +9', r: 6, raridade: 'Supremo', slot: 'Acessório', refino: 9, linhas: [{ valor: '+700', texto: '+700 Ataque' }], fonte: 'tooltip do jogo' }],
+      itensInventario: 31,
+    };
+    window.__panesFalsos = {};
+    window.__fechadas = [];
+    window.__viGrade = {
+      criarAba: async () => 7,
+      fecharAba: async (id) => { window.__fechadas.push(id); return true; },
+      contasAbertas: () => [1, 2],
+      panePorId: (id) => (window.__panesFalsos[id] = window.__panesFalsos[id] || {
+        dataset: { account: String(id) },
+        _urlInput: { value: '' },
+        _showWebview() {},
+        _webview: { src: '', executeJavaScript: async () => window.__fichaFalsa },
+      }),
+      webviewDaConta: () => ({ executeJavaScript: async () => window.__fichaFalsa }),
+    };
+    return true;
+  })()`);
+
+  const tentar = async (codigo) => {
+    try {
+      return await rodar(codigo);
+    } catch (err) {
+      return 'ERRO: ' + err.message;
+    }
+  };
+  const cliquePlay = await tentar("(()=>{const b=[...document.querySelectorAll('#auditRows tr.audit-row')].find(r=>/ContaParcial/.test(r.textContent));if(!b)return 'linha não encontrada';const p=b.querySelector('.audit-act.play');if(!p)return 'botão play não encontrado';p.click();return 'clicou';})()");
+  checar('botão play encontrado na linha', cliquePlay === 'clicou', cliquePlay);
+  await rodar('new Promise(r => setTimeout(r, 500))');
+  const configDepoisDoPlay = JSON.parse(fs.readFileSync(path.join(usuarioData, 'config.json'), 'utf8'));
+  checar('play marca a aba usada pela conta', configDepoisDoPlay.contasEmUso && configDepoisDoPlay.contasEmUso['1'] && configDepoisDoPlay.contasEmUso['1'].uid === 'UID_PARCIAL', JSON.stringify(configDepoisDoPlay.contasEmUso));
+  checar('play manda a aba para o jogo', (await rodar("window.__panesFalsos['1']._webview.src")) === 'https://valoridle.com.br/');
+  checar('play preenche o login na aba', (await rodar("JSON.stringify(window.__panesFalsos['1']._pendingLogin || null)")) === JSON.stringify({ email: 'parcial@buslink24.com', pw: 'senhaQuatro' }));
+  checar('play volta para a grade', (await rodar("document.body.dataset.view")) === 'grid');
+
+  await rodar("document.getElementById('btnAudit').click()");
+  await rodar('new Promise(r => setTimeout(r, 400))');
+  const linhaRodando = await rodar("(()=>{const b=[...document.querySelectorAll('#auditRows tr.audit-row')].find(r=>/ContaParcial/.test(r.textContent));return {aba: (b.querySelector('.audit-aba')||{}).textContent||'', rodando: b.classList.contains('is-rodando'), temParar: !!b.querySelector('.audit-act.parar'), temPlay: !!b.querySelector('.audit-act.play')};})()");
+  checar('linha mostra a aba e o botão Parar', linhaRodando.rodando && linhaRodando.temParar && !linhaRodando.temPlay && /aba 1/.test(linhaRodando.aba), JSON.stringify(linhaRodando));
+
+  await rodar("(()=>{const b=[...document.querySelectorAll('#auditRows tr.audit-row')].find(r=>/ContaParcial/.test(r.textContent));b.querySelector('.audit-act.parar').click();return true})()");
+  await rodar('new Promise(r => setTimeout(r, 900))');
+  checar('parar fecha a aba da conta', (await rodar('JSON.stringify(window.__fechadas)')) === '[1]');
+  const depoisDeParar = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8'));
+  const registroAmanda = depoisDeParar.registros.find((r) => r.uid === 'UID_PARCIAL');
+  checar('parar audita antes de fechar (itens gravados)', !!registroAmanda && Array.isArray(registroAmanda.itens) && registroAmanda.itens.some((i) => i.nome === 'Anel de Safira +9'), JSON.stringify((registroAmanda || {}).itens));
+  checar('parar atualiza as contagens da conta', registroAmanda && registroAmanda.contagens && registroAmanda.contagens.supremos.total === 3, JSON.stringify((registroAmanda || {}).contagens));
+  checar('parar libera a aba no config', !(JSON.parse(fs.readFileSync(path.join(usuarioData, 'config.json'), 'utf8')).contasEmUso || {})['1']);
+  const linhaDepoisDeParar = await rodar("(()=>{const b=[...document.querySelectorAll('#auditRows tr.audit-row')].find(r=>/ContaParcial/.test(r.textContent));return {rodando: b.classList.contains('is-rodando'), temPlay: !!b.querySelector('.audit-act.play')};})()");
+  checar('linha volta ao estado normal depois de parar', !linhaDepoisDeParar.rodando && linhaDepoisDeParar.temPlay, JSON.stringify(linhaDepoisDeParar));
+
+  if (errosDoRenderer.length) console.log('console do renderer:', errosDoRenderer.slice(0, 6).join(' || '));
 
   const errosPainel = await rodar("(() => { const t = document.getElementById('auditToast'); return t ? t.textContent : ''; })()");
   if (errosPainel && /Não consegui|Falha/.test(errosPainel)) checar('nenhum erro de painel', false, errosPainel);

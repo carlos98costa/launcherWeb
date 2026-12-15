@@ -371,11 +371,95 @@
     return total;
   }
 
+  /* ---------- itens: lê a ficha que o próprio jogo monta ---------- */
+
+  /** o jogo monta o tooltip do item num div.stip a partir de [data-tip="item:ID"];
+   *  em vez de refazer as contas, pedimos a ficha e lemos o resultado. */
+  function extrairFichaItem(tip) {
+    var nome = tip.querySelector('.itip-h b');
+    var sub = tip.querySelector('.itip-h small');
+    var conjunto = tip.querySelector('.itip-set');
+    var equipado = tip.querySelector('i');
+    var linhas = [], alvos = tip.querySelectorAll('ul li'), k;
+    for (k = 0; k < alvos.length; k++) {
+      var li = alvos[k], b = li.querySelector('b');
+      linhas.push({ valor: b ? String(b.textContent).trim() : '', texto: String(li.textContent).replace(/\s+/g, ' ').trim() });
+    }
+    var partes = String((sub && sub.textContent) || '').split('·');
+    return {
+      nome: String((nome && nome.textContent) || '').trim(),
+      slot: (partes[0] || '').trim(),
+      raridade: (partes[1] || '').trim(),
+      conjunto: String((conjunto && conjunto.textContent) || '').replace(/\s+/g, ' ').trim(),
+      equipadoEm: String((equipado && equipado.textContent) || '').replace(/^Equipado em\s*/i, '').replace(/\s+/g, ' ').trim(),
+      linhas: linhas
+    };
+  }
+
+  function fichaItem(id) {
+    if (!document.body) return null;
+    var sonda = document.createElement('div');
+    sonda.setAttribute('data-tip', 'item:' + id);
+    sonda.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;pointer-events:none';
+    document.body.appendChild(sonda);
+    var ficha = null;
+    try {
+      sonda.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, cancelable: true, pointerType: 'mouse' }));
+      var tip = document.querySelector('.stip.item');
+      if (tip) ficha = extrairFichaItem(tip);
+      /* fecha o tooltip que acabamos de abrir */
+      document.body.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, cancelable: true, pointerType: 'mouse' }));
+    } catch (e) {
+      P('ficha do item ' + id + ': ' + (e && e.message));
+    }
+    sonda.remove();
+    return ficha;
+  }
+
+  function coletarItens(V) {
+    var S = V.S && V.S();
+    var bruto = (S && S.items) || [];
+    var lista = [], i;
+    for (i = 0; i < bruto.length; i++) {
+      var it = bruto[i];
+      if (!it || (it.r | 0) < 5) continue;
+      var ficha = fichaItem(it.id) || {};
+      var linhas = ficha.linhas || [];
+      lista.push({
+        id: it.id,
+        nome: ficha.nome || it.nm || ('item #' + it.id),
+        r: it.r | 0,
+        raridade: ficha.raridade || RN[it.r | 0] || '',
+        slot: ficha.slot || it.s || '',
+        refino: it.rf | 0,
+        conjunto: ficha.conjunto || '',
+        equipadoEm: ficha.equipadoEm || '',
+        bloqueado: !!it.lk,
+        novo: !!it.nw,
+        linhas: linhas,
+        st: it.st ? Object.assign({}, it.st) : null,
+        md: it.md ? Object.assign({}, it.md) : null,
+        fonte: ficha.nome ? 'tooltip do jogo' : 'estado (tooltip indisponível)'
+      });
+    }
+    return {
+      lista: lista,
+      inventario: bruto.length,
+      n5: lista.filter(function (x) { return x.r === 5; }).length,
+      n6: lista.filter(function (x) { return x.r === 6; }).length
+    };
+  }
+
   /* ---------- pipeline ---------- */
-  async function pipeline() {
+  async function pipeline(soLeitura) {
     var V = window.__VI;
     if (!V || !V.ACCT().user) { out('sem sessão'); return null; }
     var uid = V.ACCT().user.uid, g, i;
+    if (soLeitura) {
+      /* fechar a aba de uma conta: só leitura, nada de resgatar de novo */
+      out('auditando a conta ' + uid.slice(0, 8) + ' (sem resgatar nada)…');
+      try { await V.mkSync(); } catch (e) {}
+    } else {
     out('resgatando na conta ' + uid.slice(0, 8) + '…');
     var ks = ['d', 'w', 'm'];
     for (g = 0; g < ks.length; g++) { try { await V.mkCall('freeGet', { k: ks[g] }); } catch (e) { P('freeGet ' + ks[g] + ': ' + (e && e.message)); } await wait(400); }
@@ -411,10 +495,12 @@
     try { await V.mkSync(); } catch (e) {}
     await wait(1500);
     try { await V.mkCall('postClear', {}); } catch (e) {}
+    }
 
     /* ---------- avaliação ---------- */
-    out('Aguardando 10 segundos antes de fechar a leitura…');
-    await wait(10000);
+    var espera = soLeitura ? 3000 : 10000;
+    out('Aguardando ' + (espera / 1000) + ' segundos antes de fechar a leitura…');
+    await wait(espera);
     var uidAtual = V.ACCT().user && V.ACCT().user.uid;
     if (uidAtual !== uid) throw new Error('A conta mudou antes da leitura do perfil');
 
@@ -457,6 +543,15 @@
       P('heróis: ' + (e && e.message));
       heroes = { lista: [], divergencia: 'leitura dos heróis falhou: ' + ((e && e.message) || e) };
     }
+    var itens = { lista: [], inventario: 0, n5: 0, n6: 0 };
+    try { itens = coletarItens(V); }
+    catch (e) {
+      P('itens: ' + (e && e.message));
+      itens.erro = 'leitura dos itens falhou: ' + ((e && e.message) || e);
+    }
+    out('itens míticos/supremos lidos: ' + itens.lista.filter(function (x) { return x.linhas && x.linhas.length; }).length + '/' + itens.lista.length
+      + ' (inventário com ' + itens.inventario + ' itens)');
+
     if (heroes.divergencia) out('AVISO divergência: ' + heroes.divergencia);
     var erros = heroes.lista.filter(function (h) { return !!h.erro; }).length;
     out('heróis míticos/supremos lidos: ' + (heroes.lista.length - erros) + '/' + heroes.lista.length + (erros ? ' (' + erros + ' sem detalhe)' : ''));
@@ -490,6 +585,9 @@
       parcial: !(mit && supPerfil),
       erroPerfil: erroPerfil,
       herois: heroes.lista,
+      itens: itens.lista,
+      itensInventario: itens.inventario,
+      erroItens: itens.erro || null,
       divergenciaHerois: heroes.divergencia,
       avaliacaoDisponivel: !!(mit && supPerfil) || heroes.lista.length > 0
     };
@@ -573,6 +671,9 @@
         status: res.supremo ? 'boa' : (res.parcial ? 'avaliação parcial' : 'ruim'),
         contagens: res.contagens,
         herois: res.herois || [],
+        itens: res.itens || [],
+        itensInventario: res.itensInventario || 0,
+        erroItens: res.erroItens || null,
         divergencia: res.divergenciaHerois || null,
         erroPerfil: res.erroPerfil || null,
         detalhesSupremos: res.sup
@@ -645,6 +746,36 @@
       marSave();
       out('maratona PARADA pelo launcher');
       return 'parada';
+    },
+    /** auditoria sob demanda da conta logada nesta aba (usado antes de fechar a aba) */
+    auditarAgora: async function () {
+      var V = window.__VI;
+      if (!V || !V.ACCT || !V.ACCT().user) return { erro: 'sem sessão nesta aba' };
+      var uid = V.ACCT().user.uid;
+      var res = null;
+      try {
+        res = await pipeline(true);
+      } catch (e) {
+        return { erro: String((e && e.message) || e) };
+      }
+      if (!res) return { erro: 'a conta mudou durante a leitura' };
+      var bicho = {
+        status: res.supremo ? 'boa' : (res.parcial ? 'avaliação parcial' : 'ruim'),
+        contagens: res.contagens,
+        herois: res.herois || [],
+        itens: res.itens || [],
+        itensInventario: res.itensInventario || 0,
+        erroItens: res.erroItens || null,
+        divergencia: res.divergenciaHerois || null,
+        erroPerfil: res.erroPerfil || null,
+        detalhesSupremos: res.sup
+      };
+      var usuario = V.ACCT().user;
+      var identidade = { email: usuario.email || '', nick: usuario.name || usuario.nick || '', uid: uid };
+      /* carimbo novo para a fusão no launcher: esta leitura é a mais recente */
+      bicho.atualizadoEm = Date.now();
+      try { salvarRegistro(identidade, bicho); } catch (e) { P('salvar auditoria final: ' + (e && e.message)); }
+      return Object.assign({ uid: uid, email: identidade.email, nick: identidade.nick }, bicho);
     },
     abrirPainel: function () { painel(); }
   };

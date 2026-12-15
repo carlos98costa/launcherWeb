@@ -1357,29 +1357,7 @@ function createPane(accountId, options = {}) {
       await window.launcher.closePopout(accountId);
       return;
     }
-
-    const remaining = getOpenAccounts().filter((id) => id !== accountId);
-    const nextIds = remaining.length > 0 ? remaining : [1];
-
-    void window.launcher.closePopout(accountId);
-
-    pane._destroy?.();
-    try {
-      webview.removeAttribute('src');
-    } catch (_) {}
-    pane.remove();
-
-    config = await window.launcher.setConfig({
-      openAccounts: nextIds,
-      accountCount: nextIds.length,
-    });
-
-    // Se fechou a última aba, reabre uma vazia; senão só ajusta o layout
-    if (remaining.length === 0) {
-      syncGrid(nextIds);
-    } else {
-      applyLayout();
-    }
+    await fecharAba(accountId);
   });
 
   webview.addEventListener('did-start-loading', showWebview);
@@ -1499,7 +1477,8 @@ function enterAll() {
   });
 }
 
-async function addTab() {
+/** Abre uma aba nova (a menor numeração livre) e devolve o id dela. */
+async function criarAba() {
   const open = getOpenAccounts();
   const used = new Set(open);
   let nextId = 1;
@@ -1513,12 +1492,60 @@ async function addTab() {
   });
 
   syncGrid(openAccounts);
+  return nextId;
+}
 
+async function addTab() {
+  const nextId = await criarAba();
   const pane = gridEl.querySelector(`.pane[data-account="${nextId}"]`);
   if (pane?._urlInput) {
     pane._urlInput.focus();
   }
 }
+
+/**
+ * Fecha a aba de uma conta: derruba a webview, tira o painel da grade e salva a
+ * lista nova. Se era a última, a grade fica com uma aba vazia (senão não haveria
+ * onde colar URL nenhuma).
+ */
+async function fecharAba(accountId) {
+  const pane = gridEl.querySelector(`.pane[data-account="${Number(accountId)}"]`);
+  if (!pane) return false;
+
+  const remaining = getOpenAccounts().filter((id) => id !== Number(accountId));
+  const nextIds = remaining.length > 0 ? remaining : [1];
+
+  void window.launcher.closePopout(Number(accountId));
+
+  pane._destroy?.();
+  const webview = pane._webview;
+  try {
+    webview?.removeAttribute('src');
+  } catch (_) {}
+  pane.remove();
+
+  config = await window.launcher.setConfig({
+    openAccounts: nextIds,
+    accountCount: nextIds.length,
+  });
+
+  if (remaining.length === 0) syncGrid(nextIds);
+  else applyLayout();
+
+  return true;
+}
+
+/** Ponte para o painel de auditoria: abrir/fechar aba sem duplicar a lógica daqui. */
+window.__viGrade = {
+  criarAba,
+  fecharAba,
+  contasAbertas: () => getOpenAccounts(),
+  panePorId: (accountId) => gridEl.querySelector(`.pane[data-account="${Number(accountId)}"]`),
+  webviewDaConta: (accountId) => {
+    const pane = gridEl.querySelector(`.pane[data-account="${Number(accountId)}"]`);
+    return pane && pane._webview ? pane._webview : null;
+  },
+};
 
 function refreshAll() {
   getWebviews().forEach((wv) => {

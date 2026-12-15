@@ -123,6 +123,10 @@
 
     const herois = (Array.isArray(bruto.herois) ? bruto.herois : []).filter((item) => item && typeof item === 'object');
     const heroisLidos = herois.filter((item) => item.nome);
+    const itens = (Array.isArray(bruto.itens) ? bruto.itens : []).filter((item) => item && typeof item === 'object');
+    const itensLidos = itens.filter((item) => item.nome);
+    const itensSupremos = itensLidos.filter((item) => Number(item.r) === 6);
+    const itensMitos = itensLidos.filter((item) => Number(item.r) === 5);
 
     const statusTexto = String(bruto.status || '').trim();
     const erro = String(bruto.erro || '');
@@ -154,6 +158,22 @@
       herois,
       heroisLidos,
       heroisComErro: herois.length - heroisLidos.length,
+      itens,
+      itensLidos,
+      itensSupremos,
+      itensMitos,
+      inventario: Number(bruto.itensInventario) || 0,
+      erroItens: String(bruto.erroItens || ''),
+      itensPorHeroi: (() => {
+        const mapa = new Map();
+        for (const item of itensLidos) {
+          const alvo = String(item.equipadoEm || '').split('·')[0].trim();
+          if (!alvo) continue;
+          if (!mapa.has(alvo)) mapa.set(alvo, []);
+          mapa.get(alvo).push(item);
+        }
+        return mapa;
+      })(),
       temContagem,
       criadoEm,
       atualizadoEm,
@@ -282,7 +302,8 @@
     return h('div', { class: 'audit-counts' }, h('b', { text: fmtNum(contagem.total) }), h('small', { text: detalhe }));
   }
 
-  function linhaHeroi(heroi) {
+  function linhaHeroi(heroi, registro) {
+    const equipados = registro && registro.itensPorHeroi ? registro.itensPorHeroi.get(heroi.nome) : null;
     const r = Number(heroi.r) || 0;
     const raridade = heroi.raridade || RARIDADE[r] || '—';
     const poder = heroi.poder || (heroi.poderNumero ? fmtNum(heroi.poderNumero) : '—');
@@ -302,7 +323,32 @@
             h('span', { class: 'audit-pot-bar' }, h('i', { style: 'width:' + Math.max(3, Math.min(100, potencial)) + '%' })),
             h('small', { text: `${potencial} · ${heroi.potencialFaixa || ''}`.trim() }),
           ),
+      equipados && equipados.length
+        ? h('span', { class: 'audit-hero-itens', title: 'Itens míticos/supremos equipados', text: equipados.map((item) => item.nome).join(', ') })
+        : null,
       heroi.erro ? h('span', { class: 'audit-hero-erro', text: heroi.erro }) : null,
+    );
+  }
+
+  function linhaItem(item) {
+    const r = Number(item.r) || 0;
+    const detalhe = (item.linhas || []).map((linha) => linha.texto).filter(Boolean);
+    return h(
+      'div',
+      { class: 'audit-item' },
+      h('span', { class: 'audit-hero-rar is-r' + r, text: item.raridade || RARIDADE[r] || '—' }),
+      /* o nome que o jogo mostra já costuma trazer o refino ("Espada +7"): só
+         completa quando o texto não veio com ele */
+      h('b', {
+        class: 'audit-item-nome',
+        text:
+          (item.nome || 'item') +
+          (item.refino && !new RegExp('\\+' + item.refino + '\\s*$').test(item.nome || '') ? ' +' + item.refino : ''),
+      }),
+      h('span', { class: 'audit-item-slot', text: item.slot || '' }),
+      detalhe.length ? h('span', { class: 'audit-item-linhas', text: detalhe.join(' · ') }) : null,
+      item.equipadoEm ? h('span', { class: 'audit-item-eq', text: 'em ' + item.equipadoEm }) : null,
+      item.fonte && item.fonte !== 'tooltip do jogo' ? h('span', { class: 'audit-hero-erro', text: item.fonte }) : null,
     );
   }
 
@@ -320,13 +366,13 @@
           'div',
           { class: 'audit-herois' },
           supremos.length
-            ? h('div', { class: 'audit-herois-grupo' }, h('span', { class: 'audit-herois-titulo is-r6', text: `Supremos (${supremos.length})` }), supremos.map(linhaHeroi))
+            ? h('div', { class: 'audit-herois-grupo' }, h('span', { class: 'audit-herois-titulo is-r6', text: `Supremos (${supremos.length})` }), supremos.map((h2) => linhaHeroi(h2, registro)))
             : null,
           miticos.length
-            ? h('div', { class: 'audit-herois-grupo' }, h('span', { class: 'audit-herois-titulo is-r5', text: `Míticos (${miticos.length})` }), miticos.map(linhaHeroi))
+            ? h('div', { class: 'audit-herois-grupo' }, h('span', { class: 'audit-herois-titulo is-r5', text: `Míticos (${miticos.length})` }), miticos.map((h2) => linhaHeroi(h2, registro)))
             : null,
           outros.length
-            ? h('div', { class: 'audit-herois-grupo' }, h('span', { class: 'audit-herois-titulo', text: `Outros lendários (${outros.length})` }), outros.map(linhaHeroi))
+            ? h('div', { class: 'audit-herois-grupo' }, h('span', { class: 'audit-herois-titulo', text: `Outros lendários (${outros.length})` }), outros.map((h2) => linhaHeroi(h2, registro)))
             : null,
           semLeitura.length
             ? h(
@@ -355,6 +401,26 @@
             : 'Sem avaliação: abra a conta no launcher para conferir no jogo.',
         ),
       );
+    }
+
+    if (registro.itensLidos.length) {
+      blocos.push(
+        h(
+          'div',
+          { class: 'audit-itens' },
+          registro.itensSupremos.length
+            ? h('span', { class: 'audit-herois-titulo is-r6', text: `Itens supremos (${registro.itensSupremos.length})` })
+            : null,
+          ...registro.itensSupremos.map(linhaItem),
+          registro.itensMitos.length
+            ? h('span', { class: 'audit-herois-titulo is-r5', text: `Itens míticos (${registro.itensMitos.length})` })
+            : null,
+          ...registro.itensMitos.map(linhaItem),
+          h('span', { class: 'audit-itens-rodape', text: `Inventário com ${fmtNum(registro.inventario)} item(ns); lista apenas míticos e supremos.` }),
+        ),
+      );
+    } else if (registro.erroItens) {
+      blocos.push(h('p', { class: 'audit-detail-aviso', text: registro.erroItens }));
     }
 
     const avisos = [registro.erro, registro.erroPerfil ? 'perfil: ' + registro.erroPerfil : '', registro.divergencia ? 'divergência: ' + registro.divergencia : '']
@@ -393,10 +459,35 @@
       },
     });
 
+    const abaAberta = abaDaConta(registro);
+    const rodando = abaAberta != null;
+    const acoes = rodando
+      ? [
+          h('span', { class: 'audit-aba', text: 'aba ' + abaAberta, title: 'Aba do launcher rodando esta conta' }),
+          h('button', {
+            class: 'audit-act parar',
+            type: 'button',
+            title: 'Auditar os itens/heróis e fechar a aba desta conta',
+            text: '■ Parar',
+            dataset: { parar: registro.chave },
+            onclick: () => pararConta(registro),
+          }),
+        ]
+      : [
+          h('button', {
+            class: 'audit-act play',
+            type: 'button',
+            title: 'Abrir esta conta numa aba do launcher (preenche o login)',
+            text: '▶ Abrir',
+            dataset: { abrir: registro.chave },
+            onclick: () => abrirConta(registro),
+          }),
+        ];
+
     const linhas = [
       h(
         'tr',
-        { class: 'audit-row', dataset: { chave: registro.chave } },
+        { class: 'audit-row' + (rodando ? ' is-rodando' : ''), dataset: { chave: registro.chave } },
         h('td', { class: 'audit-cell-expand' },
           h('button', {
             class: 'audit-btn-expand',
@@ -429,13 +520,7 @@
         h(
           'td',
           { class: 'audit-cell-acoes' },
-          h('button', {
-            class: 'audit-act',
-            type: 'button',
-            title: 'Abrir esta conta no launcher (preenche o login)',
-            text: 'Abrir',
-            onclick: () => abrirConta(registro),
-          }),
+          ...acoes,
           btnSenha,
           h('button', {
             class: 'audit-act danger',
@@ -566,6 +651,49 @@
     timerStatus = setInterval(tick, 2500);
   }
 
+  /* ---------------- abas do launcher ocupadas por conta ---------------- */
+
+  function contasEmUso() {
+    const mapa = typeof config === 'object' && config && config.contasEmUso ? config.contasEmUso : {};
+    return mapa && typeof mapa === 'object' ? mapa : {};
+  }
+
+  function abaDaConta(registro) {
+    const mapa = contasEmUso();
+    for (const [aba, dados] of Object.entries(mapa)) {
+      if (!dados) continue;
+      if (registro.uid && dados.uid === registro.uid) return Number(aba);
+      if (!registro.uid && dados.email && dados.email === registro.email) return Number(aba);
+    }
+    return null;
+  }
+
+  async function gravarContasEmUso(proximo) {
+    config = await window.launcher.setConfig({ contasEmUso: proximo });
+    return contasEmUso();
+  }
+
+  async function marcarAba(aba, registro) {
+    const mapa = {
+      ...contasEmUso(),
+      [String(aba)]: { uid: registro.uid || '', email: registro.email || '', nick: registro.nick || '', desde: Date.now() },
+    };
+    return gravarContasEmUso(mapa);
+  }
+
+  async function liberarAba(aba) {
+    const mapa = { ...contasEmUso() };
+    delete mapa[String(aba)];
+    return gravarContasEmUso(mapa);
+  }
+
+  /** primeira aba aberta que não está rodando nenhuma conta */
+  function abaSemConta() {
+    const mapa = contasEmUso();
+    const abertas = window.__viGrade?.contasAbertas?.() || [];
+    return abertas.find((id) => !mapa[String(id)]) ?? null;
+  }
+
   function painelAlvo() {
     const panes = [...document.querySelectorAll('#grid .pane')];
     if (!panes.length) return null;
@@ -573,36 +701,92 @@
     return panes.find((pane) => Number(pane.dataset.account) === focado) || panes[0];
   }
 
-  function abrirConta(registro) {
-    const pane = painelAlvo();
-    if (!pane) return toast('Abra pelo menos uma conta na grade primeiro', 'erro');
+  /** abre a conta numa aba só dela (o play do painel) */
+  async function abrirConta(registro) {
+    const grade = window.__viGrade;
+    if (!grade) return toast('A grade do launcher não respondeu', 'erro');
 
-    const jaNoJogo = /valoridle\.com\.br/.test(pane._webview?.getURL?.() || '');
+    let jaRodando = abaDaConta(registro);
+    if (jaRodando != null && !grade.panePorId(jaRodando)) {
+      await liberarAba(jaRodando); // mapeamento velho, a aba não existe mais
+      jaRodando = null;
+    }
+    if (jaRodando != null) {
+      trocarVisao('grid');
+      return toast(`${registro.nick || registro.email} já está na aba ${jaRodando}`);
+    }
+
+    let aba = abaSemConta();
+    if (aba == null) aba = await grade.criarAba();
+
+    const pane = grade.panePorId(aba);
+    if (!pane) return toast('Não consegui preparar a aba ' + aba, 'erro');
+
     pane._pendingLogin = { email: registro.email, pw: registro.pw };
     if (pane._urlInput) pane._urlInput.value = URL_JOGO;
-
-    trocarVisao('grid');
-
-    if (jaNoJogo) {
-      injetarLogin(pane);
-    } else if (pane._webview) {
+    if (pane._webview) {
       pane._webview.src = URL_JOGO;
       pane._showWebview?.();
     }
 
-    const conta = String(pane.dataset.account || '');
-    if (conta) {
-      const accountUrls = { ...((typeof config === 'object' && config && config.accountUrls) || {}) };
-      accountUrls[conta] = URL_JOGO;
-      window.launcher
-        .setConfig({ accountUrls, lastUrl: URL_JOGO })
-        .then((proximo) => {
-          config = proximo;
-        })
-        .catch(() => {});
+    await marcarAba(aba, registro);
+
+    const accountUrls = { ...((typeof config === 'object' && config && config.accountUrls) || {}) };
+    accountUrls[String(aba)] = URL_JOGO;
+    try {
+      config = await window.launcher.setConfig({ accountUrls, lastUrl: URL_JOGO });
+    } catch (_) {}
+
+    render();
+    trocarVisao('grid');
+    toast(`${registro.nick || registro.email} na aba ${aba}${registro.pw ? ' · login preenchido' : ''}`);
+  }
+
+  /** audita a conta e fecha a aba dela (o parar do painel) */
+  async function pararConta(registro) {
+    const rotulo = registro.nick || registro.email || 'conta';
+    const grade = window.__viGrade;
+    const aba = abaDaConta(registro);
+    if (aba == null || !grade) return toast('Essa conta não está aberta em nenhuma aba', 'erro');
+
+    const botao = el.rows.querySelector(`[data-parar="${registro.chave}"]`);
+    if (botao) {
+      botao.disabled = true;
+      botao.textContent = 'auditando…';
+    }
+    toast(`Auditando ${rotulo} antes de fechar a aba ${aba}…`);
+
+    let ficha = null;
+    const webview = grade.webviewDaConta?.(aba);
+    if (webview) {
+      try {
+        ficha = await webview.executeJavaScript(
+          '(window.__viAuditor && window.__viAuditor.auditarAgora) ? window.__viAuditor.auditarAgora() : null',
+          true,
+        );
+      } catch (err) {
+        console.warn('[auditoria] auditoria final falhou:', err && err.message);
+      }
     }
 
-    toast(registro.pw ? 'Abrindo ' + (registro.nick || registro.email) + ' com o login preenchido' : 'Abrindo ' + (registro.nick || registro.email));
+    let gravou = false;
+    if (ficha && !ficha.erro && (ficha.contagens || ficha.herois || ficha.itens)) {
+      try {
+        await window.launcher.viMerge([ficha]);
+        gravou = true;
+        estado.expandidos.add(registro.chave);
+      } catch (err) {
+        console.warn('[auditoria] não consegui gravar a auditoria final:', err && err.message);
+      }
+    }
+
+    const fechou = await grade.fecharAba(aba);
+    await liberarAba(aba);
+    await carregar({ dasAbas: false });
+
+    if (!fechou) return toast(`Não achei a aba ${aba} para fechar`, 'erro');
+    if (gravou) return toast(`Aba ${aba} fechada · ${rotulo} reauditada (${ficha.itens ? ficha.itens.length + ' item(ns) lido(s)' : 'sem itens lidos'})`);
+    toast(`Aba ${aba} fechada · sem auditoria final${ficha && ficha.erro ? ': ' + ficha.erro : ' (a aba não tem o auditor)'}`, 'erro');
   }
 
   function injetarLogin(pane) {
@@ -688,12 +872,25 @@
     estado.atualizadoEm = (payload && payload.atualizadoEm) || null;
   }
 
+  /** esquece abas que já não existem (o usuário fechou pelo ✕ do painel do launcher) */
+  function abasQueMorreram() {
+    const mapa = contasEmUso();
+    const abertas = new Set((window.__viGrade?.contasAbertas?.() || []).map(String));
+    const mortas = Object.keys(mapa).filter((aba) => !abertas.has(aba));
+    if (!mortas.length) return null;
+    const proximo = { ...mapa };
+    mortas.forEach((aba) => delete proximo[aba]);
+    return proximo;
+  }
+
   async function carregar({ dasAbas = true } = {}) {
     if (estado.carregando) return;
     estado.carregando = true;
     try {
       const dados = await window.launcher.viGet();
       aplicarDados(dados);
+      const podado = abasQueMorreram();
+      if (podado) await gravarContasEmUso(podado);
       render();
       if (dados && dados.ilegivel) toast('O arquivo da auditoria estava corrompido — recomeçando do zero', 'erro');
     } catch (err) {

@@ -47,15 +47,24 @@ PIW-QOL) e recebe o resultado no painel — sem Tampermonkey e sem copiar arquiv
 | Onde | O que faz |
 |------|-----------|
 | **Auditoria** (toolbar) | Abre o painel; a grade de contas fica oculta enquanto ele está aberto |
+| **▶ Abrir** (em cada conta) | Põe a conta numa aba livre do launcher, entra no jogo e preenche o login |
+| **■ Parar** (em cada conta) | Audita a conta de novo (itens, heróis, contagens) e **só então** fecha a aba dela |
 | **Rodar 4 contas** / **Parar** | Comanda a maratona na aba em foco e mostra o passo atual ao vivo |
 | **Importar JSON** | Lê o arquivo exportado pelo auditor (roda antiga ou de outra máquina) |
 | **Puxar das abas** | Relê o log salvo nas abas; isso também acontece sozinho ao abrir o painel |
 | **Exportar JSON / CSV** | Backup com senhas (JSON) ou planilha sem senhas (CSV, com BOM para o Excel) |
 
 O painel lista cada conta com veredito (**Boa** = tem supremo, **Ruim**, **Parcial** quando o
-perfil não respondeu, **Sem veredito**, **Falhou**), míticos e supremos de itens/heróis, e ao
-expandir mostra nome, raridade, Poder e Potencial de cada herói supremo ou mítico. **Abrir**
-manda a conta para uma aba e preenche o login do jogo.
+perfil não respondeu, **Sem veredito**, **Falhou**) e as contagens de míticos e supremos de
+itens/heróis. Expandir a conta mostra:
+
+- **heróis** supremos/míticos com nome, raridade, Poder, Potencial (barra + faixa) e os itens
+  que cada um está usando;
+- **itens** supremos e míticos com nome, refino, slot, os atributos que o jogo calcula
+  (`+412 Ataque`, `Conjunto …`) e em qual herói está equipado.
+
+Quem estiver rodando aparece marcado com a aba (`aba 3`) — o mapa de aba↔conta fica no
+`config.json` e é podado sozinho quando a aba some.
 
 Os dados ficam em `valor-auditoria.json` no userData do app. Importar, puxar das abas ou
 receber de uma aba nova **não duplica** conta: a identidade é o `uid` (com o e-mail como
@@ -66,8 +75,10 @@ Para desligar a injeção: **Configurações → Auditor do Valor Idle**.
 ### Testes
 
 ```bash
-npm test              # store (node) + painel ponta a ponta no Electron
-npm run test:painel   # só o painel
+npm test              # store + leitura de itens (node) + painel ponta a ponta no Electron
+npm run test:store    # fusoes do arquivo de auditoria
+npm run test:itens    # leitura da ficha do item no tooltip do jogo
+npm run test:painel   # painel inteiro, no Electron
 npm run preview:painel -- /tmp/painel.png   # gera um PNG do painel com contas de exemplo
 ```
 
