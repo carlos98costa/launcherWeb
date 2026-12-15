@@ -1045,6 +1045,51 @@ body[data-view="audit"] #grid {
   box-shadow: 0 0 0 2px rgba(230, 184, 0, 0.12);
 }
 
+.audit-run {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, #0c0c0c, #070707);
+}
+
+.audit-run .btn-mini {
+  height: 26px;
+  padding: 0 10px;
+  color: var(--text);
+  border-color: #242424;
+  background: var(--panel-2);
+  font-size: 11.5px;
+}
+
+.audit-run .btn-mini:hover {
+  border-color: var(--accent-dim);
+  color: var(--accent);
+}
+
+.audit-run .btn-mini.primary {
+  color: #050505;
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
+.audit-run-status {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audit-run-status[data-ativo="1"] {
+  color: #59d98c;
+}
+
 .audit-table-wrap {
   flex: 1;
   min-height: 0;

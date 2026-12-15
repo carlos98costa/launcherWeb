@@ -121,6 +121,12 @@
       </select>
     </div>
 
+    <div class="audit-run">
+      <button id="btnAuditRodar" class="btn-mini primary" type="button" title="Cria e avalia 4 contas na aba em foco — 4 é o limite por rede">▶ Rodar 4 contas</button>
+      <button id="btnAuditParar" class="btn-mini" type="button" title="Interromper a maratona em andamento na aba em foco">■ Parar</button>
+      <span id="auditRunStatus" class="audit-run-status">procurando o auditor na aba em foco…</span>
+    </div>
+
     <div class="audit-table-wrap">
       <table id="auditTable" class="audit-table" hidden>
         <thead>
@@ -202,6 +208,11 @@
       <label class="field checkbox">
         <input type="checkbox" id="piwQolEnabled" checked />
         <span>SampleTools — PIW-QOL (mapa, teleporte, lojas, depot)</span>
+      </label>
+
+      <label class="field checkbox">
+        <input type="checkbox" id="viAuditEnabled" checked />
+        <span>Auditor do Valor Idle (cria contas, resgata cupons e audita míticos/supremos)</span>
       </label>
 
       <p class="hint">

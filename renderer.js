@@ -17,6 +17,7 @@ const accountCountSelect = document.getElementById('accountCount');
 const clearOnStartCheck = document.getElementById('clearOnStart');
 const justPokedexCheck = document.getElementById('justPokedexEnabled');
 const piwQolCheck = document.getElementById('piwQolEnabled');
+const viAuditCheck = document.getElementById('viAuditEnabled');
 
 /** @type {{
  *  accountCount: number,
@@ -24,6 +25,7 @@ const piwQolCheck = document.getElementById('piwQolEnabled');
  *  clearSessionOnStart: boolean,
  *  justPokedexEnabled: boolean,
  *  piwQolEnabled: boolean,
+ *  viAuditEnabled: boolean,
  *  accountNames: Record<string, string>,
  *  autoClick: Record<string, { x: number, y: number, intervalMs: number }>,
  *  zoomFactors: Record<string, number>,
@@ -39,6 +41,7 @@ let config = {
   clearSessionOnStart: false,
   justPokedexEnabled: true,
   piwQolEnabled: true,
+  viAuditEnabled: true,
   accountNames: {},
   autoClick: {},
   zoomFactors: {},
@@ -102,7 +105,15 @@ async function injectSampleTools(webview, { forceDex = false, forcePiw = false }
   if (!webview || typeof webview.executeJavaScript !== 'function') return;
   const wantDex = config.justPokedexEnabled !== false;
   const wantPiw = config.piwQolEnabled !== false;
-  if (!wantDex && !wantPiw) return;
+  const url = (() => {
+    try {
+      return webview.getURL?.() || webview.src || '';
+    } catch (_) {
+      return '';
+    }
+  })();
+  const wantVi = config.viAuditEnabled !== false && /(^|\.)valoridle\.com\.br/i.test(url);
+  if (!wantDex && !wantPiw && !wantVi) return;
 
   try {
     const bundle = await getSampleToolsBundle(forceDex || forcePiw);
@@ -121,7 +132,10 @@ async function injectSampleTools(webview, { forceDex = false, forcePiw = false }
         : bundle.lateCode;
       await webview.executeJavaScript(code, true);
     }
-    if (bundle.reopenCode) {
+    if (wantVi && bundle.viAuditCode) {
+      await webview.executeJavaScript(bundle.viAuditCode, true);
+    }
+    if (bundle.reopenCode && (wantDex || wantPiw)) {
       await webview.executeJavaScript(bundle.reopenCode, true);
     }
   } catch (err) {
@@ -1538,6 +1552,7 @@ function openSettings() {
   clearOnStartCheck.checked = !!config.clearSessionOnStart;
   if (justPokedexCheck) justPokedexCheck.checked = config.justPokedexEnabled !== false;
   if (piwQolCheck) piwQolCheck.checked = config.piwQolEnabled !== false;
+  if (viAuditCheck) viAuditCheck.checked = config.viAuditEnabled !== false;
   settingsDialog.showModal();
 }
 
@@ -1548,10 +1563,12 @@ async function applySettings(save) {
   const clearOnStart = clearOnStartCheck.checked;
   const justPokedexEnabled = justPokedexCheck ? !!justPokedexCheck.checked : true;
   const piwQolEnabled = piwQolCheck ? !!piwQolCheck.checked : true;
+  const viAuditEnabled = viAuditCheck ? !!viAuditCheck.checked : true;
   const openAccounts = accountsFromCount(nextCount);
   const toolsChanged =
     justPokedexEnabled !== (config.justPokedexEnabled !== false) ||
-    piwQolEnabled !== (config.piwQolEnabled !== false);
+    piwQolEnabled !== (config.piwQolEnabled !== false) ||
+    viAuditEnabled !== (config.viAuditEnabled !== false);
 
   config = await window.launcher.setConfig({
     accountCount: nextCount,
@@ -1559,6 +1576,7 @@ async function applySettings(save) {
     clearSessionOnStart: clearOnStart,
     justPokedexEnabled,
     piwQolEnabled,
+    viAuditEnabled,
     lastUrl: normalizeUrl(urlInput.value) || config.lastUrl,
   });
 

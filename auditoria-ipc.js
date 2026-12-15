@@ -18,9 +18,10 @@ const { criarStore } = require('./auditoria-store.js');
  *   BrowserWindow: typeof import('electron').BrowserWindow,
  *   app: import('electron').App,
  *   dataDir?: string,
+ *   janelaPrincipal?: () => import('electron').BrowserWindow | null,
  * }} deps
  */
-function registrarIpcAuditoria({ ipcMain, dialog, BrowserWindow, app, dataDir }) {
+function registrarIpcAuditoria({ ipcMain, dialog, BrowserWindow, app, dataDir, janelaPrincipal }) {
   const store = criarStore(dataDir || app.getPath('userData'));
 
   ipcMain.handle('vi:get', () => {
@@ -49,6 +50,23 @@ function registrarIpcAuditoria({ ipcMain, dialog, BrowserWindow, app, dataDir })
     if (destino.canceled || !destino.filePath) return { salvo: false, motivo: 'cancelado' };
     fs.writeFileSync(destino.filePath, conteudo, 'utf8');
     return { salvo: true, caminho: destino.filePath };
+  });
+
+  // As abas do jogo empurram o log do auditor assim que ele muda (ver guest-preload.js).
+  // Quem grava é sempre este processo: o renderer só é avisado para se atualizar.
+  ipcMain.on('vi:registros', (evento, payload) => {
+    const registros = payload && Array.isArray(payload.registros) ? payload.registros : null;
+    if (!registros || !registros.length) return;
+    const resultado = store.mesclar(registros);
+    const janela = typeof janelaPrincipal === 'function' ? janelaPrincipal() : null;
+    if (janela && !janela.isDestroyed()) {
+      janela.webContents.send('vi:auditoria-atualizada', {
+        resumo: resultado.resumo,
+        total: resultado.registros.length,
+        atualizadoEm: resultado.atualizadoEm,
+        origem: String((payload && payload.host) || ''),
+      });
+    }
   });
 
   return store;

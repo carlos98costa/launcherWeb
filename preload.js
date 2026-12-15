@@ -13,6 +13,11 @@ contextBridge.exposeInMainWorld('launcher', {
   viRemove: (ids) => ipcRenderer.invoke('vi:remove', ids),
   viClear: () => ipcRenderer.invoke('vi:clear'),
   viExportFile: (payload) => ipcRenderer.invoke('vi:exportFile', payload),
+  onViAuditoriaAtualizada: (callback) => {
+    const listener = (_event, dados) => callback(dados);
+    ipcRenderer.on('vi:auditoria-atualizada', listener);
+    return () => ipcRenderer.removeListener('vi:auditoria-atualizada', listener);
+  },
   clearAccount: (accountId) => ipcRenderer.invoke('session:clearAccount', accountId),
   clearAll: (count) => ipcRenderer.invoke('session:clearAll', count),
   sendWebviewClick: (webContentsId, x, y, restore) =>

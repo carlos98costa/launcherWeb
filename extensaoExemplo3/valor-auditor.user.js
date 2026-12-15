@@ -1,0 +1,652 @@
+// ==UserScript==
+// @name         VALOR IDLE — auditor v5 (maratona resumível + correio)
+// @match        https://valoridle.com.br/*
+// @run-at       document-idle
+// @grant        none
+// ==/UserScript==
+(function () {
+  'use strict';
+
+  /* Só roda no jogo. `__viForcarHost` é a costura usada pelos testes do launcher
+     para exercitar o script numa página local. */
+  var VI_HOST = /(^|\.)valoridle\.com\.br$/i;
+  if (!VI_HOST.test(location.hostname) && !window.__viForcarHost) return;
+
+  var RN = ['Comum', 'Incomum', 'Raro', 'Épico', 'Lendário', 'Mítico', 'Supremo'];
+  var CUPONS = 'BETA2ON\nVALOR2MIL\nISATEAMO\nBETALINDO\nVALOR\nBETACHINA\nBETASABADO\nBETALEGAL\nBETA3K';
+  var DOM = 'buslink24.com';
+  var cfg = { codes: '' };
+  (function cupons() {          /* sempre junta os cupons novos aos já salvos, sem perder os que você adicionou */
+    var def = CUPONS.split(/\s+/).filter(Boolean), salvo = '';
+    try { salvo = localStorage.getItem('vi_codes') || ''; } catch (e) {}
+    var lista = (salvo || CUPONS).split(/\s+/).filter(Boolean), i;
+    for (i = 0; i < def.length; i++) if (lista.indexOf(def[i]) < 0) lista.push(def[i]);
+    cfg.codes = lista.join('\n');
+    try { localStorage.setItem('vi_codes', cfg.codes); } catch (e) {}
+  })();
+  var L = { n: 4, gap: 15 };
+  var MAR = { ativo: 0, i: 0, n: 4, gap: 15, sairTry: 0, ultimo: '' };
+  var saida = [];
+  // Credenciais ficam em texto puro no armazenamento local deste navegador.
+  function salvarRegistro(c, dados) {
+    var registros = JSON.parse(localStorage.getItem('vi_auditoria') || '[]');
+    var pos = registros.findIndex(function (x) { return x.email === c.email; });
+    var registro = Object.assign(pos >= 0 ? registros[pos] : {}, c, dados, { atualizadoEm: Date.now() });
+    if (pos >= 0) registros[pos] = registro; else registros.push(registro);
+    localStorage.setItem('vi_auditoria', JSON.stringify(registros));
+    return registro;
+  }
+
+  var wait = function (m) { return new Promise(function (z) { setTimeout(z, m); }); };
+  function P(l) { console.log('[VI aud]', l); }
+  function out(l) { saida.unshift(l); if (saida.length > 250) saida.pop(); var o = document.getElementById('viAudOut'); if (o) o.textContent = saida.join('\n'); P(l); }
+  function marLoad() { try { MAR = Object.assign(MAR, JSON.parse(localStorage.getItem('vi_mar') || '{}')); } catch (e) {} }
+  function marSave() { try { localStorage.setItem('vi_mar', JSON.stringify(MAR)); } catch (e) {} }
+
+  /* ---------- painel ---------- */
+  function painel() {
+    var d = document.getElementById('viAud');
+    if (!d) {
+      d = document.createElement('div'); d.id = 'viAud';
+      d.style.cssText = 'position:fixed;left:8px;top:120px;z-index:99997;background:rgba(8,10,18,.96);color:#ddd;font:11px/1.35 monospace;padding:0 0 8px;border:1px solid #445;border-radius:8px;width:344px;max-height:76vh;overflow:auto';
+      document.body.appendChild(d);
+    }
+    var boas = [], contas = [];
+    try { boas = JSON.parse(localStorage.getItem('vi_boas') || '[]'); } catch (e) {}
+    try { contas = JSON.parse(localStorage.getItem('vi_contas') || '[]'); } catch (e) {}
+    d.innerHTML = '<div id="viAudBar" style="padding:6px 9px;background:rgba(255,255,255,.05);border-bottom:1px solid #334;cursor:move;user-select:none"><b style="color:#8ff">⠿ Auditor v5 · maratona</b></div>'
+      + '<div style="padding:0 9px">'
+      + '<div style="color:#889;margin:3px 0">cupons (um por linha)</div>'
+      + '<textarea id="viAudCodes" style="width:100%;height:50px;background:#141a26;color:#fff;border:1px solid #456;font:10px monospace">' + (cfg.codes || '').replace(/</g, '&lt;') + '</textarea>'
+      + '<div style="margin:4px 0">contas por maratona: <b>4</b>'
+      + ' intervalo <input id="viAudGap" type="number" value="' + L.gap + '" style="width:44px;background:#1b2030;color:#fff;border:1px solid #456">s</div>'
+      + '<div style="margin:4px 0"><button id="viAudGo">Resgatar + avaliar (conta atual)</button></div>'
+      + '<div style="margin:4px 0"><button id="viAudMar" style="background:#7a2b2b;color:#fff">MARATONA</button> <button id="viAudStop">parar</button> <button id="viAudOut2">sair da conta</button></div>'
+      + '<div style="color:#9f9">contas: ' + contas.length + ' · boas: <b>' + boas.length + '</b> <button id="viAudCopy">copiar boas</button></div>'
+      + '<div><button id="viAudExport">baixar auditoria JSON</button> <button id="viAudCopyAll">copiar auditoria</button></div>'
+      + '<div id="viAudOut" style="white-space:pre-wrap;color:#9f9;max-height:30vh;overflow:auto;margin-top:4px">' + saida.join('\n') + '</div></div>';
+    d.style.display = 'block';
+    arrastar(d, document.getElementById('viAudBar'));
+    document.getElementById('viAudExport').onclick = function () {
+      try {
+        var raw = localStorage.getItem('vi_auditoria') || '[]';
+        var url = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
+        var a = document.createElement('a'); a.href = url; a.download = 'valor-auditoria.json'; a.click();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        out('Auditoria exportada; o arquivo contém senhas.');
+      } catch (e) { out('Falha ao exportar: ' + e.message); }
+    };
+    document.getElementById('viAudCopyAll').onclick = async function () {
+      try { await navigator.clipboard.writeText(localStorage.getItem('vi_auditoria') || '[]'); out('Auditoria copiada; contém senhas.'); }
+      catch (e) { out('Falha ao copiar: ' + e.message); }
+    };
+    document.getElementById('viAudGo').onclick = function () { lerUI(); pipeline(null); };
+    document.getElementById('viAudMar').onclick = maratona;
+    document.getElementById('viAudStop').onclick = function () { MAR.ativo = 0; marSave(); out('maratona PARADA'); };
+    document.getElementById('viAudOut2').onclick = function () { sair().then(function (ok) { out(ok ? 'saí da conta' : 'não consegui sair'); }); };
+    document.getElementById('viAudCopy').onclick = function () {
+      var b = []; try { b = JSON.parse(localStorage.getItem('vi_boas') || '[]'); } catch (e) {}
+      var txt = b.map(function (x) {
+        var c = x.contagens || {}, su = c.supremos || {}, mi = c.miticos || {};
+        var n = function (v) { return v == null ? '?' : v; };
+        return x.email + ' | ' + x.pw + ' | ' + x.nick + ' | ' + x.uid
+          + ' | supremo ' + n(su.herois) + ' herói(s)/' + n(su.itens) + ' item(ns)'
+          + ' | mítico ' + n(mi.herois) + '/' + n(mi.itens)
+          + ' | heróis: ' + (x.herois || []).map(function (h) { return (h.nome || '?') + ' ' + (h.raridade || '') + ' ' + (h.poder || '?'); }).join('; ');
+      }).join('\n');
+      try { navigator.clipboard.writeText(txt); out('copiado: ' + b.length); } catch (e) { out(txt); }
+    };
+  }
+  /* Quando o launcher injeta o script, o painel nasce fechado: vira um botãozinho
+     no canto, para não tampar o jogo. */
+  function botaoMini() {
+    if (document.getElementById('viAudMini')) return;
+    var b = document.createElement('button');
+    b.id = 'viAudMini';
+    b.type = 'button';
+    b.textContent = 'auditor';
+    b.title = 'Abrir/fechar o painel do auditor';
+    b.style.cssText = 'position:fixed;left:8px;top:96px;z-index:99998;background:rgba(8,10,18,.9);color:#8ff;border:1px solid #456;border-radius:6px;font:11px monospace;padding:4px 8px;cursor:pointer';
+    b.onclick = function () {
+      var d = document.getElementById('viAud');
+      if (d && d.style.display !== 'none') { d.style.display = 'none'; b.textContent = 'auditor'; return; }
+      painel();
+      b.textContent = 'fechar';
+    };
+    document.body.appendChild(b);
+  }
+
+  function arrastar(d, barra) {
+    barra.addEventListener('mousedown', function (ev) {
+      ev.preventDefault();
+      var r = d.getBoundingClientRect(), ox = ev.clientX - r.left, oy = ev.clientY - r.top;
+      d.style.right = 'auto'; d.style.bottom = 'auto';
+      function mov(e2) { d.style.left = Math.max(0, Math.min(innerWidth - 120, e2.clientX - ox)) + 'px'; d.style.top = Math.max(0, Math.min(innerHeight - 40, e2.clientY - oy)) + 'px'; }
+      function fim() { document.removeEventListener('mousemove', mov); document.removeEventListener('mouseup', fim); }
+      document.addEventListener('mousemove', mov); document.addEventListener('mouseup', fim);
+    });
+  }
+  function lerUI() {
+    var t = document.getElementById('viAudCodes'), n = document.getElementById('viAudN'), g = document.getElementById('viAudGap');
+    if (t) { cfg.codes = t.value; try { localStorage.setItem('vi_codes', cfg.codes); } catch (e) {} }
+    L.n = 4;
+    if (g) L.gap = Math.max(5, Math.min(600, parseInt(g.value, 10) || 15));
+  }
+
+  /* ---------- utilidades ---------- */
+  function esperar(fn, ms) {
+    return new Promise(function (res) {
+      var t0 = Date.now();
+      (function tick() {
+        var v = null; try { v = fn(); } catch (e) {}
+        if (v) return res(v);
+        if (Date.now() - t0 > ms) return res(null);
+        setTimeout(tick, 300);
+      })();
+    });
+  }
+  /* ---------- regras de nick do próprio jogo (c0_00_util) ---------- */
+  var NICK_BAN = 'nazi,hitler,heil,fuhrer,fuher,gestapo,suastica,swastika,holocaust,auschwitz,kukluxklan,kukluxkan,whitepower,whitepride,racapura,racaariana,arianismo,supremacis,skinhead,fascis,mussolini,stalin,pinochet,osama,binladen,alqaeda,taliban,estadoislamico,terroris,jihad,genocid,limpezaetnica,columbine,massacredeescola,macaco,macaca,crioulo,tiziu,senzala,escravo,escrava,nigger,nigga,chingchong,xingling,kike,neguinho,viado,viadinh,viadao,veado,bichona,baitola,boiola,sapatao,sapatona,traveco,travecao,traveca,faggot,tranny,shemale,dyke,maricas,mariquinha,mulherzinha,curagay,feminazi,misogin,retardad,mongoloide,aleijad,retard,debiloide,estupr,pedofil,pedobear,zoofil,necrofil,incest,abusador,traficante,cocaina,comandovermelho,milicia,suicid,lula,lulinha,lulista,petista,petralha,petismo,bolsonar,bolsominion,bolsolixo,bozo,dilma,micheltemer,aecio,haddad,alckmin,xandao,alexandremoraes,boulos,janja,cirogomes,marinasilva,trump,biden,kamala,obama,putin,zelensk,chavez,guevara,netanyahu,hezbollah,kimjong,lenin,marx,comunis,comuna,socialis,capitalis,anarquis,esquerdis,esquerdopata,esquerdalha,direitis,direitopata,direitalha,patriota,intervenc,ditadura,golpista,golpemilitar,presidente,deputad,senador,vereador,governador,ministro,eleica,eleico,eleitor,impeachment,politic,stfcorrupto,corrupto,deus,jesus,jesuscristo,anticristo,cristao,cristianis,catolic,evangelic,crente,igreja,biblia,biblic,pastor,padre,papafrancisco,vaticano,gospel,aleluia,allah,maome,islam,muculman,judeu,judia,judaism,rabino,sinagoga,budis,buda,hindu,krishna,shiva,umbanda,candomble,macumb,orixa,iemanja,oxala,xango,espirita,espiritis,kardec,satan,lucifer,ateism,religia,religio,caralh,porra,buceta,boceta,xoxota,xereca,piroca,punheta,siririca,foder,fuder,fodase,arrombad,cuzao,cuzinho,vadia,vagabund,putaria,puteiro,putinha,putona,filhodaputa,filhadaputa,merda,bosta,sexo,porno,xvideo,pornhub,hentai,penis,vagina,fuck,shit,bitch,cunt,pussy,whore,slut,asshole,admin,moderador,moderacao,suporte,valoridle,anthropic,staff,oficial,gamemaster'.split(',');
+  var NICK_BAN_WORD = 'pt,pl,psol,psdb,mdb,pcdob,pdt,psb,pstu,pco,stf,mbl,temer,urna,maduro,fidel,hamas,isis,mito,pcc,cv,pedo,cristo,crista,exu,amem,ateu,puta,cu,fdp,vsf,tnc,pqp,rola,pica,fag,bicha,mod,gm,adm'.split(',');
+  var NICK_BAN_RAW = '1488,14words,666,ai5,8dejaneiro'.split(',');
+  var NICK_OK = ["adeus", "enviad", "desviad", "celula", "pilula", "compadre", "budapest", "comput", "disput", "reput", "chamas", "matador", "melodios"];
+  var NICK_ALVO = ["gay", "lgbt", "trans", "travesti", "lesbica", "negro", "negra", "preto", "preta", "judeu", "nordestin", "baiano", "paraiba", "mulher", "indio", "indigena", "cigano", "imigrante", "haitian", "venezuelan", "deficiente", "autista", "pobre", "gorda", "gordo"];
+  var NICK_HOSTIL = ["mata", "morte", "morra", "odeio", "odio", "anti", "fora", "lixo", "nojo", "extermin", "queima", "enforca", "surra"];
+  var NICK_RESERVADO = ['tixinha', 'tixa'];
+  function nickDobra(t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+  function nickRepete(t) { return t.replace(/(.)\1+/g, '$1'); }
+  function nickPalavras(t) { var m = String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+/g) || []; return m.map(function (x) { return x.toLowerCase(); }); }
+  function nickFormas(t) {
+    var e = nickDobra(t);
+    var conv = function (a, el) { return a.replace(/0/g, 'o').replace(/1/g, el).replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't').replace(/8/g, 'b').replace(/9/g, 'g').replace(/[^a-z]/g, ''); };
+    var ok = function (a) { return NICK_OK.reduce(function (acc, w) { return acc.split(w).join('#'); }, a); };
+    return ['i', 'l'].map(function (el) { var n = conv(e, el); return { s: ok(n), c: ok(n.replace(/(.)\1+/g, '$1')) }; });
+  }
+  function nickBloqueado(t) {
+    var f = nickFormas(t);
+    var i;
+    var cru = nickDobra(t);
+    for (i = 0; i < NICK_BAN_RAW.length; i++) if (cru.indexOf(NICK_BAN_RAW[i]) >= 0) return 'reservado';
+    for (i = 0; i < NICK_BAN.length; i++) {
+      var w = NICK_BAN[i], rep = nickRepete(w);
+      if (f.some(function (x) { return x.s.indexOf(w) >= 0 || (rep.length >= 5 && x.c.indexOf(rep) >= 0); })) return 'bloqueado';
+    }
+    var pal = nickPalavras(t), base = f[0].s;
+    for (i = 0; i < NICK_BAN_WORD.length; i++) if (pal.indexOf(NICK_BAN_WORD[i]) >= 0 || base === NICK_BAN_WORD[i]) return 'bloqueado';
+    if (f.some(function (x) { return NICK_ALVO.some(function (a) { return x.s.indexOf(a) >= 0; }) && NICK_HOSTIL.some(function (h) { return x.s.indexOf(h) >= 0; }); })) return 'bloqueado';
+    if (f.some(function (x) { return NICK_RESERVADO.some(function (r) { return x.s.indexOf(r) >= 0 || x.c.indexOf(nickRepete(r)) >= 0; }); })) return 'reservado';
+    return '';
+  }
+  function nickValido(t) {
+    t = String(t || '').trim();
+    if (t.length < 3 || t.length > 16) return false;
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(t)) return false;
+    if (!/^[a-z0-9_]+$/.test(nickDobra(t))) return false;
+    return !nickBloqueado(t);
+  }
+  var MMO_A = ['Shadow','Night','Dark','Storm','Frost','Blaze','Flame','Dragon','Wolf','Fox','Eagle','Raven','Falcon','Viper','Cobra','Tiger','Lion','Hawk','Phoenix','Thunder','Iron','Steel','Gold','Silver','Ghost','Spirit','Knight','Warrior','Archer','Mage','Wizard','Ninja','Samurai','Viking','Titan','Legend','Hero','King','Prince','Rogue','Ranger','Paladin','Druid','Guardian','Sentinel','Blade','Arrow','Hammer','Shield','Comet','Nova','Meteor','Star','Moon','Sky','Cloud','River','Ocean','Wave','Ice','Snow','Wind','Fire','Stone','Thorn','Rose','Lotus','Jade','Onyx','Amber','Ruby','Crimson','Azure','Violet','Aura','Mystic','Rune','Spell','Witch','Alchemist','Trader','Lobo','Sombra','Guerreiro','Mago','Cacador','Lenda','Trovao','Raio','Pedra','Ferro','Fantasma','Fera','Anjo','Dragao','Pirata','Vigia','Serpente','Lince','Urso','Corvo','Escudeiro','Templario','Necro','Feiticeiro','Andarilho','Mercador','Capitao','Almirante','Barone'];
+  var MMO_B = ['Slayer','Hunter','Master','Lord','Sniper','Rider','Walker','Runner','Fang','Claw','Wing','Bolt','Flare','Shade','Soul','Heart','Eye','Fist','Bow','Axe','Guard','Seeker','Keeper','Breaker','Bringer','Bane','Craft','Strike','Dash','Rush','Pulse','Drift','Wander','Roam','Quest','Saga','Tale','Code','Pixel','Byte','Nerd','Gamer','Player','Seer','Oracle','Nomad','Knight','Warrior','Blade','Storm','Spirit','Shadow','Fury','Glory','Prime','Zero','Omega','Sigma','Alpha','Delta','Turbo','Fenix','Titan'];
+  function acaso(n) { var r = new Uint32Array(1); crypto.getRandomValues(r); return r[0] % n; }
+  function ficha(n) { var chars = 'abcdefghijklmnopqrstuvwxyz0123456789', out = ''; while (n--) out += chars[acaso(chars.length)]; return out; }
+  function digitos(n) { var t = ''; while (n--) t += String(acaso(10)); return t; }
+  function leet(t) { return t.replace(/o/g, '0').replace(/a/g, '4').replace(/e/g, '3').replace(/i/g, '1').replace(/s/g, '5'); }
+  function justa(t) {
+    if (t.length > 16) t = t.slice(0, 16);
+    if (t.length < 3) t = (t + ficha(3)).slice(0, 3);
+    return t;
+  }
+  function criaNick(a, b) {
+    var formas = [
+      function () { return a + b; },
+      function () { return a + b + digitos(acaso(2) ? 2 : 3); },
+      function () { return digitos(2) + a + b; },
+      function () { return 'xX' + a + b.slice(0, 6) + 'Xx'; },
+      function () { return a + '_' + b; },
+      function () { return leet(a) + leet(b).slice(0, 5); },
+      function () { return (a + b).toUpperCase(); },
+      function () { return 'The' + a + b.slice(0, 4); },
+      function () { return 'Mr' + a + 'X' + b; },
+      function () { return a + 'z' + b + digitos(2); },
+      function () { return 'X_' + a + '_X'; },
+      function () { return a.toLowerCase() + '_' + b.toLowerCase(); },
+      function () { return a + 'Do' + b.slice(0, 5); },
+      function () { return 'Sr' + a + digitos(2); },
+      function () { return 'o' + a + b.slice(0, 5) + digitos(1); },
+      function () { return b + a.slice(0, 6); }
+    ];
+    return justa(formas[acaso(formas.length)]());
+  }
+  function gerar() {
+    var a = MMO_A[acaso(MMO_A.length)], b = MMO_B[acaso(MMO_B.length)], nick = '', t;
+    for (t = 0; t < 120; t++) {
+      a = MMO_A[acaso(MMO_A.length)]; b = MMO_B[acaso(MMO_B.length)];
+      nick = criaNick(a, b);
+      if (nickValido(nick)) break;
+    }
+    if (!nickValido(nick)) { do { nick = 'Jogador' + digitos(4); } while (!nickValido(nick)); }
+    var email = (a + '.' + b + '.' + ficha(8)).toLowerCase().replace(/[^a-z0-9.]/g, '') + '@' + DOM;
+    return { email: email, pw: ficha(8) + 'V9' + ficha(8), nick: nick };
+  }
+
+  function set(el, v) { if (!el) return; el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+  function erroForm() {
+    var e = document.querySelector('.ti-msg, .ti-note, form[data-f="signup"] .ti-err');
+    var t = e && e.textContent ? e.textContent.replace(/\s+/g, ' ').trim() : '';
+    return t && t.length > 8 ? t.slice(0, 120) : '';
+  }
+  /* ---------- leitura do card do herói (nome, raridade, Poder, Potencial) ---------- */
+  var SUFIXOS = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
+  function numeroBR(texto) {
+    var m = /^(\d+(?:\.\d+)?(?:,\d+)?)([A-Za-z]*)$/.exec(String(texto || '').replace(/[\s\u00a0]/g, ''));
+    if (!m) return null;
+    var base = Number(m[1].replace(/\./g, '').replace(',', '.'));
+    if (!isFinite(base)) return null;
+    var i = SUFIXOS.indexOf(m[2]);
+    if (m[2] && i < 0) return null;
+    return { valor: Math.round(base * Math.pow(1000, i)), exato: !m[2] };
+  }
+  async function coletarHerois(V, mitPerfil, supPerfil) {
+    var S = V.S && V.S();
+    var todos = (S && S.heroes ? S.heroes : []).filter(function (h) { return (h.r | 0) >= 5; });
+    var n5 = todos.filter(function (h) { return (h.r | 0) === 5; }).length;
+    var n6 = todos.filter(function (h) { return (h.r | 0) === 6; }).length;
+    var temPerfil = mitPerfil && mitPerfil.h >= 0 && supPerfil && supPerfil.h >= 0;
+    var divergencia = (temPerfil && (n5 !== mitPerfil.h || n6 !== supPerfil.h))
+      ? 'perfil: mítico ' + mitPerfil.h + ' herói(s), supremo ' + supPerfil.h + '; estado local: ' + n5 + ' e ' + n6
+      : null;
+    if (!todos.length) return { lista: [], divergencia: divergencia };
+    /* Aba Heróis: os cards (.agc na reserva, .tmc na equipe) e o painel de detalhes ficam
+       na mesma aba; clicar no card seleciona o herói e o detalhe mostra Poder e Potencial. */
+    var aba = document.querySelector('#tabs [data-tab="agentes"]');
+    if (aba) { aba.click(); await wait(1500); }
+    var lista = [], k;
+    for (k = 0; k < todos.length; k++) {
+      var id = todos[k].id, r = todos[k].r | 0, lv = todos[k].lv | 0;
+      var card = await esperar(function () {
+        return document.querySelector('.agc[data-id="' + id + '"], .tmc[data-id="' + id + '"]');
+      }, 6000);
+      if (!card) { lista.push({ id: id, r: r, raridade: RN[r], nivel: lv, erro: 'card do herói não encontrado' }); continue; }
+      var txt = function (sel) { var el = card.querySelector(sel); return el ? el.textContent.replace(/\s+/g, ' ').trim() : null; };
+      var nomeCard = txt('.nm') || txt('.tmc-n');
+      var poderCard = txt('.agc-pw') || txt('.tmc-i b');
+      var potCard = txt('.agc-pot');
+      card.click();
+      var kpi = await esperar(function () { return document.querySelector('[data-tip="pow:' + id + '"] .kn'); }, 6000);
+      if (!kpi) {
+        var pc = numeroBR(poderCard);
+        lista.push({
+          id: id, r: r, raridade: RN[r], nivel: lv,
+          nome: nomeCard || '', poder: poderCard || null,
+          poderNumero: pc ? pc.valor : null, poderAproximado: pc ? !pc.exato : null,
+          potencial: potCard ? Number(potCard) : null, fonte: 'card',
+          erro: 'detalhe do herói não abriu'
+        });
+        continue;
+      }
+      var det = document.querySelector('.agd-info h2');
+      var chip = document.querySelector('.agd-info .agd-chip');
+      var pot = document.querySelector('[data-tip="pot:' + id + '"] .kn');
+      var faixa = document.querySelector('[data-tip="pot:' + id + '"] .kt');
+      var poder = numeroBR(kpi.textContent);
+      lista.push({
+        id: id,
+        nome: (det && det.textContent.replace(/\s+/g, ' ').trim()) || nomeCard || '',
+        raridade: (chip && chip.textContent.trim()) || RN[r],
+        r: r,
+        nivel: lv,
+        poder: kpi.textContent.replace(/\s+/g, ' ').trim(),
+        poderNumero: poder ? poder.valor : null,
+        poderAproximado: poder ? !poder.exato : null,
+        potencial: pot ? Number(pot.textContent.trim()) : null,
+        potencialFaixa: faixa ? faixa.textContent.trim() : '',
+        fonte: 'detalhe do herói'
+      });
+      await wait(350);
+    }
+    return { lista: lista, divergencia: divergencia };
+  }
+
+  function porTexto(sel, re) {
+    var els = document.querySelectorAll(sel), i;
+    for (i = 0; i < els.length; i++) {
+      var t = (els[i].textContent || '').replace(/\s+/g, ' ').trim();
+      if (re.test(t)) return els[i];
+    }
+    return null;
+  }
+
+  /* ---------- SAIR DA CONTA (perfil → SDK → reload) ---------- */
+  async function sair() {
+    var V = window.__VI;
+    try {                                   /* 1) aba de perfil e botão por texto */
+      var aba = porTexto('#tabs > *, nav > *, .tabs > *, [role="tablist"] > *', /^perfil|^conta|^jogador/i);
+      if (aba) { aba.click(); await wait(900); }
+      var btn = porTexto('button, a, [data-act]', /sair da conta|desconectar|^sair$|trocar de conta/i);
+      if (btn) { out('cliquei "' + (btn.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 22) + '"'); btn.click(); await wait(1800); }
+    } catch (e) { P('perfil: ' + (e && e.message)); }
+    if (!(V && V.ACCT().user)) return true;
+    try {                                   /* 2) SDK */
+      var fb = V && V.ACCT && V.ACCT().fb;
+      if (fb && fb.auth && fb.au) await fb.auth.signOut(fb.au);
+    } catch (e) { P('signOut: ' + (e && e.message)); }
+    await wait(1200);
+    return !(window.__VI && window.__VI.ACCT().user);
+  }
+  async function sairOuRecarregar() {
+    if (await sair()) { MAR.sairTry = 0; marSave(); return true; }
+    MAR.sairTry = (MAR.sairTry || 0) + 1;
+    marSave();
+    if (MAR.sairTry <= 3) { out('saída falhou (' + MAR.sairTry + '/3) — tentando de novo'); await wait(1500); return sairOuRecarregar(); }
+    out('não consegui sair — recarregando a página (a maratona retoma sozinha)');
+    marSave();
+    location.reload();
+    return false;
+  }
+
+  /* ---------- correio: PEGAR as cartas (postGet) ---------- */
+  async function pegarCorreio(V, rodadas) {
+    rodadas = rodadas || 3;
+    var total = 0, t;
+    for (t = 0; t < rodadas; t++) {
+      var r = null;
+      try { r = await V.mkCall('post', {}); } catch (e) { out('correio: ' + String(e && e.message).slice(0, 50)); return total; }
+      var box = (r && (r.post || r.box)) || (Array.isArray(r) ? r : []);
+      if (!box.length) { if (!t) out('correio vazio'); break; }
+      var abertas = 0, j;
+      for (j = 0; j < box.length; j++) {
+        var c = box[j];
+        if (!c || c.got) continue;
+        try {
+          await V.mkCall('postGet', { id: c.id });
+          total++; abertas++;
+          var premio = (c.r || []).map(function (x) { return (x.t === 'chest' ? 'baú ' + x.k : x.t) + 'x' + (x.n || ''); }).join(', ');
+          out('carta: ' + String(c.t || c.code || '').slice(0, 26) + (premio ? ' → ' + premio : ''));
+        } catch (e) { P('postGet ' + c.id + ': ' + (e && e.message)); }
+        await wait(300);
+      }
+      if (!abertas) break;
+      await wait(800);
+    }
+    out('cartas coletadas: ' + total);
+    return total;
+  }
+
+  /* ---------- pipeline ---------- */
+  async function pipeline() {
+    var V = window.__VI;
+    if (!V || !V.ACCT().user) { out('sem sessão'); return null; }
+    var uid = V.ACCT().user.uid, g, i;
+    out('resgatando na conta ' + uid.slice(0, 8) + '…');
+    var ks = ['d', 'w', 'm'];
+    for (g = 0; g < ks.length; g++) { try { await V.mkCall('freeGet', { k: ks[g] }); } catch (e) { P('freeGet ' + ks[g] + ': ' + (e && e.message)); } await wait(400); }
+    var so = ['dc', 'ig', 'tt', 'x'];
+    for (g = 0; g < so.length; g++) { try { await V.mkCall('social', { k: so[g] }); } catch (e) { P('social ' + so[g] + ': ' + (e && e.message)); } await wait(400); }
+    try { await V.mkCall('login', {}); } catch (e) {}
+    var codes = (cfg.codes || '').split(/\s+/).filter(Boolean);
+    for (i = 0; i < codes.length; i++) { try { await V.mkCall('code', { code: codes[i] }); } catch (e) { P('code ' + codes[i] + ': ' + (e && e.message)); } await wait(600); }
+
+    await pegarCorreio(V);
+    try { await V.mkSync(); } catch (e) {}
+    await wait(1500);
+
+    var st = null;
+    try { st = await V.read('state', uid); } catch (e) {}
+    if (st && st.chests) {
+      out('baús no servidor: branco ' + (st.chests.branco | 0) + ' azul ' + (st.chests.azul | 0) + ' dourado ' + (st.chests.dourado | 0) + ' vermelho ' + (st.chests.vermelho | 0));
+      var tipos = ['branco', 'azul', 'dourado', 'vermelho'], ti, n, c2, got, guard;
+      for (ti = 0; ti < tipos.length; ti++) {
+        n = st.chests[tipos[ti]] | 0; guard = 0;
+        while (n > 0 && guard++ < 12) {
+          c2 = Math.min(200, n);
+          try {
+            var rr = await V.mkCall('chest', { k: tipos[ti], n: c2, key: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+            got = (rr.res || []).length; n -= got;
+            if (!got) break;
+          } catch (e) { P('chest ' + tipos[ti] + ': ' + (e && e.message)); break; }
+          await wait(200);
+        }
+      }
+    } else out('sem state.chests');
+
+    try { await V.mkSync(); } catch (e) {}
+    await wait(1500);
+    try { await V.mkCall('postClear', {}); } catch (e) {}
+
+    /* ---------- avaliação ---------- */
+    out('Aguardando 10 segundos antes de fechar a leitura…');
+    await wait(10000);
+    var uidAtual = V.ACCT().user && V.ACCT().user.uid;
+    if (uidAtual !== uid) throw new Error('A conta mudou antes da leitura do perfil');
+
+    var mit = null, supPerfil = null, erroPerfil = null, sup = [];
+    try {
+      var chip = document.querySelector('#acctChip');
+      if (!chip) throw new Error('Botão de perfil não encontrado');
+      if (!document.querySelector('#modalBox .pf-col')) {
+        chip.click();
+        var menuPerfil = await esperar(function () { return document.querySelector('[data-act="adPerfil"]'); }, 4000);
+        if (!menuPerfil) throw new Error('opção Perfil não encontrada no menu da conta');
+        menuPerfil.click();
+      }
+      var perfil = await esperar(function () { return document.querySelector('#modalBox .pf-col'); }, 8000);
+      if (!perfil) throw new Error('perfil não abriu');
+      var lerLinha = function (classe) {
+        var linha = perfil.querySelector('.pf-rar.' + classe);
+        var valores = linha && linha.querySelectorAll('.pf-ct b');
+        if (!valores || valores.length !== 2) throw new Error('contagem do perfil incompleta');
+        var h = valores[0].textContent.trim(), i = valores[1].textContent.trim();
+        if (!/^\d+$/.test(h) || !/^\d+$/.test(i)) throw new Error('contagem do perfil inválida');
+        return { h: Number(h), i: Number(i) };
+      };
+      mit = lerLinha('r5'); supPerfil = lerLinha('r6');
+      if (supPerfil.i) sup.push(supPerfil.i + ' item(ns)');
+      if (supPerfil.h) sup.push(supPerfil.h + ' herói(s)');
+      out('perfil: mítico ' + mit.h + ' herói(s)/' + mit.i + ' ite(ns) · supremo ' + supPerfil.h + '/' + supPerfil.i);
+      out('VEREDITO: ' + (sup.length ? 'SUPREMO (' + sup.join(', ') + ')' : 'sem supremo'));
+    } catch (e) {
+      erroPerfil = String((e && e.message) || e);
+      out('perfil indisponível: ' + erroPerfil);
+    }
+    var fechar = document.querySelector('#modalBox [data-act="closeModal"], #modal [data-act="closeModal"]');
+    if (fechar) fechar.click();
+    await wait(600);
+
+    var heroes = { lista: [], divergencia: null };
+    try { heroes = await coletarHerois(V, mit, supPerfil); }
+    catch (e) {
+      P('heróis: ' + (e && e.message));
+      heroes = { lista: [], divergencia: 'leitura dos heróis falhou: ' + ((e && e.message) || e) };
+    }
+    if (heroes.divergencia) out('AVISO divergência: ' + heroes.divergencia);
+    var erros = heroes.lista.filter(function (h) { return !!h.erro; }).length;
+    out('heróis míticos/supremos lidos: ' + (heroes.lista.length - erros) + '/' + heroes.lista.length + (erros ? ' (' + erros + ' sem detalhe)' : ''));
+
+    var contagens;
+    if (mit && supPerfil) {
+      contagens = {
+        fonte: 'perfil do jogo',
+        miticos: { itens: mit.i, herois: mit.h, total: mit.i + mit.h },
+        supremos: { itens: supPerfil.i, herois: supPerfil.h, total: supPerfil.i + supPerfil.h }
+      };
+    } else {
+      var h5 = heroes.lista.filter(function (h) { return h.r === 5; }).length;
+      var h6 = heroes.lista.filter(function (h) { return h.r === 6; }).length;
+      contagens = {
+        fonte: 'estado local (perfil indisponível; itens não contados)',
+        miticos: { itens: null, herois: h5, total: null },
+        supremos: { itens: null, herois: h6, total: null }
+      };
+    }
+    try {
+      var log = JSON.parse(localStorage.getItem('vi_contas') || '[]');
+      log.push({ uid: uid, at: Date.now(), item6: supPerfil ? supPerfil.i : null, hero6: supPerfil ? supPerfil.h : null, veredito: sup.length ? 'SUPREMO' : '-' });
+      localStorage.setItem('vi_contas', JSON.stringify(log.slice(-500)));
+    } catch (e) {}
+
+    return {
+      supremo: sup.length > 0,
+      sup: sup,
+      contagens: contagens,
+      parcial: !(mit && supPerfil),
+      erroPerfil: erroPerfil,
+      herois: heroes.lista,
+      divergenciaHerois: heroes.divergencia,
+      avaliacaoDisponivel: !!(mit && supPerfil) || heroes.lista.length > 0
+    };
+  }
+
+  /* ---------- criar conta ---------- */
+  async function criarConta(c) {
+    var su = await esperar(function () { return document.querySelector('[data-ti="signup"]'); }, 15000);
+    if (!su) { var sw = document.querySelector('[data-ti="switch"]'); if (sw) { sw.click(); await wait(1500); } }
+    su = su || await esperar(function () { return document.querySelector('[data-ti="signup"]'); }, 8000);
+    if (!su) return 'não apareceu a tela de criar conta';
+    su.click();
+    var f = await esperar(function () { return document.querySelector('form[data-f="signup"]'); }, 8000);
+    if (!f) return 'formulário não apareceu';
+    set(f.querySelector('input[name="name"]'), c.nick);
+    set(f.querySelector('input[name="email"]'), c.email);
+    set(f.querySelector('input[name="pw"]'), c.pw);
+    var termos = f.querySelector('input[type="checkbox"]');
+    if (termos && !termos.checked) { try { termos.click(); } catch (e) { termos.checked = true; termos.dispatchEvent(new Event('change', { bubbles: true })); } await wait(300); }
+    var sub = f.querySelector('button[type="submit"]');
+    if (!sub) return 'sem botão enviar';
+    sub.click();
+    var t0 = Date.now(), msg = '';
+    while (Date.now() - t0 < 40000) {
+      if (document.getElementById('ipBlock')) {
+        var b = document.getElementById('ipBlock').querySelector('p');
+        return 'BLOQUEADA: ' + String(b && b.textContent || 'limite de contas nesta rede').replace(/\s+/g, ' ').slice(0, 110);
+      }
+      var v = window.__VI;
+      if (v && v.ACCT && v.ACCT().user && !document.querySelector('.ti-pop')) { await wait(1500); return null; }
+      msg = erroForm();
+      if (msg) break;
+      await wait(400);
+    }
+    return 'não logou' + (msg ? ': ' + msg : ' (timeout)');
+  }
+  function salvar(c, res) {
+    try {
+      var b = JSON.parse(localStorage.getItem('vi_boas') || '[]');
+      b.push({ email: c.email, pw: c.pw, nick: c.nick, uid: window.__VI.ACCT().user.uid, contagens: res.contagens, herois: res.herois, sup: res.sup, at: Date.now() });
+      localStorage.setItem('vi_boas', JSON.stringify(b));
+    } catch (e) {}
+  }
+
+  /* ---------- passo (usa MAR, sobrevive ao reload) ---------- */
+  async function passo() {
+    if (!MAR.ativo) return;
+    lerUI();
+    if (MAR.i >= MAR.n) { MAR.ativo = 0; marSave(); out('maratona concluída: ' + MAR.i + '/' + MAR.n); return; }
+    var c = gerar(), err = null, tentativaNick = 0;
+    while (true) {
+      try { salvarRegistro(c, { status: 'pendente', criado: null, criadoEm: Date.now() }); }
+      catch (e) { MAR.ativo = 0; marSave(); out('PARADO: não foi possível salvar credenciais: ' + e.message); return; }
+      out('── ' + (MAR.i + 1) + '/' + MAR.n + ' → ' + c.email + ' · nick ' + c.nick + ' ──');
+      err = await criarConta(c);
+      if (!err) break;
+      if (!/nick/i.test(err) || tentativaNick >= 2) break;
+      tentativaNick++;
+      try { salvarRegistro(c, { status: 'nick recusado — tentando outro', erro: err }); }
+      catch (e) { MAR.ativo = 0; marSave(); out('PARADO: falha ao atualizar auditoria: ' + e.message); return; }
+      out('nick recusado (' + err + ') — gerando outro');
+      c = gerar();
+      await wait(1200);
+    }
+    if (err) {
+      try { salvarRegistro(c, { status: 'criação não confirmada', erro: err }); }
+      catch (e) { MAR.ativo = 0; marSave(); out('PARADO: falha ao atualizar auditoria: ' + e.message); return; }
+      out('criação falhou: ' + err);
+      MAR.i++;
+      if (/BLOQUEADA/i.test(err)) { MAR.ativo = 0; marSave(); out('PARANDO: rede com 4 contas — limite atingido; maratona encerrada'); painel(); return; }
+      if (/LIMITE|beta|libera|inválido/i.test(err) || MAR.i >= MAR.n) { MAR.ativo = 0; marSave(); out('PARANDO: ' + err); painel(); return; }
+      marSave(); await wait(MAR.gap * 1000); return passo();
+    }
+    try { salvarRegistro(c, { criado: true, uid: window.__VI.ACCT().user.uid, status: 'aguardando avaliação' }); }
+    catch (e) { MAR.ativo = 0; marSave(); out('PARADO: falha ao atualizar auditoria: ' + e.message); return; }
+    var res;
+    try { res = await pipeline(); }
+    catch (e) { out('Avaliação falhou: ' + e.message); res = { erro: String(e.message || e) }; }
+    try {
+      salvarRegistro(c, res && res.avaliacaoDisponivel ? {
+        status: res.supremo ? 'boa' : (res.parcial ? 'avaliação parcial' : 'ruim'),
+        contagens: res.contagens,
+        herois: res.herois || [],
+        divergencia: res.divergenciaHerois || null,
+        erroPerfil: res.erroPerfil || null,
+        detalhesSupremos: res.sup
+      } : { status: 'avaliação indisponível', erroAvaliacao: (res && (res.erroPerfil || res.erro)) || 'sem dados do perfil nem heróis' });
+    } catch (e) { MAR.ativo = 0; marSave(); out('PARADO: falha ao salvar resultado: ' + e.message); return; }
+    if (res && res.supremo) { salvar(c, res); out('✔ BOA — salva em vi_boas'); } else out(res && res.parcial ? '? sem veredito (avaliação parcial)' : '✘ descartada');
+    MAR.i++; marSave();
+    painel();
+    if (MAR.i >= MAR.n || !MAR.ativo) { MAR.ativo = 0; marSave(); out('maratona concluída: ' + MAR.i + '/' + MAR.n); return; }
+    out('saindo da conta para a próxima…');
+    if (!await sairOuRecarregar()) return;          /* reload retoma no boot */
+    await wait(MAR.gap * 1000);
+    return passo();
+  }
+
+  async function maratona(semConfirmar) {
+    lerUI();
+    if (!semConfirmar && !confirm('Vai SAIR da conta atual e criar ' + L.n + ' conta(s) @' + DOM + '.\nContinuar?')) return;
+    MAR = { ativo: 1, i: 0, n: L.n, gap: L.gap, sairTry: 0, ultimo: '' };
+    marSave();
+    out('maratona: ' + L.n + ' conta(s), intervalo ' + L.gap + 's');
+    if (window.__VI && __VI.ACCT().user) { if (!await sairOuRecarregar()) return; }
+    passo();
+  }
+
+  /* ---------- boot ---------- */
+  var t0 = Date.now();
+  (function tenta() {
+    if (!window.__VI || !window.__VI.ACCT) {
+      if (Date.now() - t0 > 90000) { P('desisti: o jogo não expôs o __VI nesta página'); return; }
+      return setTimeout(tenta, 1000);
+    }
+    if (window.__launcherViAudit) botaoMini(); else painel();
+    marLoad();
+    P('auditor v5 pronto');
+    if (MAR.ativo) {                                        /* retomou depois de um reload */
+      if (MAR.i >= MAR.n) { MAR.ativo = 0; marSave(); out('maratona já concluída'); return; }
+      out('retomando maratona: ' + (MAR.i + 1) + '/' + MAR.n);
+      if (window.__VI.ACCT().user) {
+        sairOuRecarregar().then(function (ok) { if (ok) passo(); });
+      } else {
+        setTimeout(passo, 2000);
+      }
+    }
+  })();
+
+  /* ---------- gancho para o launcher ---------- */
+  window.__viAuditor = {
+    versao: 1,
+    estado: function () {
+      return {
+        ativo: !!MAR.ativo,
+        passo: MAR.i,
+        total: MAR.n,
+        intervalo: MAR.gap,
+        logado: !!(window.__VI && window.__VI.ACCT && window.__VI.ACCT().user),
+        log: saida.slice(0, 10)
+      };
+    },
+    iniciar: function (quantas) {
+      if (MAR.ativo) return 'já está rodando';
+      L.n = Math.max(1, Math.min(4, parseInt(quantas, 10) || L.n || 4));
+      var campo = document.getElementById('viAudN');
+      if (campo) campo.value = String(L.n);
+      maratona(true);
+      return 'iniciada';
+    },
+    parar: function () {
+      MAR.ativo = 0;
+      marSave();
+      out('maratona PARADA pelo launcher');
+      return 'parada';
+    },
+    abrirPainel: function () { painel(); }
+  };
+
+})();

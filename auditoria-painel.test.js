@@ -12,10 +12,12 @@
 
 const { app, BrowserWindow, dialog, ipcMain } = require('electron');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const { criarStore } = require('./auditoria-store.js');
 const { registrarIpcAuditoria } = require('./auditoria-ipc.js');
+const { criarExtensoes } = require('./extensoes.js');
 
 const usuarioData = fs.mkdtempSync(path.join(os.tmpdir(), 'vi-painel-'));
 const arquivoCsv = path.join(usuarioData, 'export.csv');
@@ -33,13 +35,26 @@ function checar(nome, condicao, extra) {
 
 async function principal() {
   // mesmos handlers do app (o teste não roda o main.js, para não abrir janela nem carregar o jogo)
-  registrarIpcAuditoria({ ipcMain, dialog, BrowserWindow, app, dataDir: usuarioData });
+  registrarIpcAuditoria({ ipcMain, dialog, BrowserWindow, app, dataDir: usuarioData, janelaPrincipal: () => janela });
   ipcMain.handle('config:get', () => JSON.parse(fs.readFileSync(path.join(usuarioData, 'config.json'), 'utf8')));
-  ipcMain.handle('config:set', () => JSON.parse(fs.readFileSync(path.join(usuarioData, 'config.json'), 'utf8')));
+  ipcMain.handle('config:set', (_evento, parcial) => {
+    const atual = JSON.parse(fs.readFileSync(path.join(usuarioData, 'config.json'), 'utf8'));
+    const proximo = { ...atual, ...(parcial || {}) };
+    fs.writeFileSync(path.join(usuarioData, 'config.json'), JSON.stringify(proximo), 'utf8');
+    return proximo;
+  });
   ipcMain.handle('session:clearAccount', () => true);
   ipcMain.handle('session:clearAll', () => true);
-  ipcMain.handle('extensions:getGuestPreloadUrl', () => '');
-  ipcMain.handle('extensions:getSampleToolsBundle', () => null);
+  // bundle de verdade (mesmo módulo do app), lendo o config.json desta execução
+  const extensoes = criarExtensoes({
+    lerConfig: () => JSON.parse(fs.readFileSync(path.join(usuarioData, 'config.json'), 'utf8')),
+  });
+  ipcMain.handle('extensions:getSampleToolsBundle', () => extensoes.bundle());
+  ipcMain.on('extensions:getSampleToolsBundleSync', (evento) => {
+    evento.returnValue = extensoes.bundle();
+  });
+  ipcMain.handle('extensions:invalidateScriptCache', () => extensoes.invalidar());
+  ipcMain.handle('extensions:getGuestPreloadUrl', () => extensoes.guestPreloadUrl());
   ipcMain.handle('popout:closeAll', () => true);
   ipcMain.handle('popout:close', () => true);
 
@@ -202,6 +217,124 @@ async function principal() {
   await rodar("document.getElementById('btnAudit').click()");
   await rodar('new Promise(r => setTimeout(r, 200))');
   checar('botão Auditoria reabre o painel', await rodar("document.body.dataset.view === 'audit'"));
+
+  /* ---- terceira extensão: auditor do Valor Idle ---- */
+
+  const bundle = await rodar('window.launcher.getSampleToolsBundle()');
+  checar(
+    'bundle traz os três scripts',
+    typeof bundle.earlyCode === 'string' && typeof bundle.lateCode === 'string' && typeof bundle.viAuditCode === 'string',
+    Object.keys(bundle || {}).join(','),
+  );
+  checar('bundle do auditor expõe o gancho do launcher', bundle.viAuditCode.includes('__viAuditor'));
+  checar('bundle do auditor roda em modo launcher (painel recolhido)', bundle.viAuditCode.includes('__launcherViAudit'));
+  checar('auditor começa ligado', bundle.viAuditEnabled === true);
+
+  await rodar(
+    "(async () => { await window.launcher.setConfig({ viAuditEnabled: false }); await window.launcher.invalidateScriptCache(); return true; })()",
+  );
+  const semAuditor = await rodar('window.launcher.getSampleToolsBundle()');
+  checar('desligar o auditor tira o script do bundle', semAuditor.viAuditCode === null && semAuditor.viAuditEnabled === false);
+  await rodar(
+    "(async () => { await window.launcher.setConfig({ viAuditEnabled: true }); await window.launcher.invalidateScriptCache(); return true; })()",
+  );
+
+  /* página local servindo de "aba": o preload do launcher roda de verdade nela */
+  // sem "stub=1" a página é só um site qualquer; com o parâmetro ela finge ser o jogo,
+  // que é o caso em que o auditor precisa aceitar rodar fora do host real.
+  const servidor = http.createServer((req, res) => {
+    const fingeOJogo = /(^|[?&])stub=1(&|$)/.test(req.url || '');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(
+      '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>aba de teste</title>' +
+        (fingeOJogo
+          ? '<script>window.__viForcarHost = true; window.__VI = { ACCT: () => ({ user: null }) };<\/script>'
+          : '') +
+        '</head><body><p>página local</p></body></html>',
+    );
+  });
+  await new Promise((resolve) => servidor.listen(0, '127.0.0.1', resolve));
+  const urlDaAba = `http://127.0.0.1:${servidor.address().port}/?viTeste=1`;
+
+  const aba = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      preload: extensoes.caminhos.guestPreload,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  await aba.loadURL(urlDaAba);
+  const naAba = (codigo) => aba.webContents.executeJavaScript(codigo, true);
+  await naAba('new Promise(r => setTimeout(r, 300))');
+
+  checar(
+    'fora do jogo o auditor não se ativa (mesmo com o preload rodando)',
+    (await naAba('typeof window.__viAuditor')) === 'undefined',
+  );
+
+  // O preload já injetou o auditor nesta aba (viTeste=1), mas o script recusou rodar
+  // por não ser o host do jogo. Com a costura de host ligada, uma nova injeção —
+  // como aconteceria ao recarregar a página — precisa ativar o auditor.
+  await naAba('window.__viForcarHost = true; window.__launcherViAudit = false; window.__VI = { ACCT: () => ({ user: null }) }; true');
+  await naAba(bundle.viAuditCode);
+  await naAba('new Promise(r => setTimeout(r, 600))');
+  checar('injetado pelo launcher, o auditor se ativa', (await naAba('typeof window.__viAuditor')) === 'object');
+  checar(
+    'painel do jogo nasce recolhido num botãozinho (não tampa o game)',
+    await naAba("!!document.getElementById('viAudMini') && !document.getElementById('viAud')"),
+  );
+  checar('gancho responde com o estado da maratona', (await naAba('JSON.stringify(window.__viAuditor.estado())')).includes('"ativo"'));
+
+  checar('iniciar() pelo launcher dá partida', (await naAba('window.__viAuditor.iniciar(4)')) === 'iniciada');
+  await naAba('new Promise(r => setTimeout(r, 500))');
+  checar('estado passa a "rodando"', (await naAba('window.__viAuditor.estado().ativo')) === true);
+  const registrosDaAba = await naAba("JSON.parse(localStorage.getItem('vi_auditoria') || '[]').length");
+  checar('a maratona já registrou a primeira conta', registrosDaAba >= 1, 'registros=' + registrosDaAba);
+  checar('iniciar() de novo recusa', (await naAba('window.__viAuditor.iniciar(4)')) === 'já está rodando');
+  checar('parar() interrompe', (await naAba('window.__viAuditor.parar()')) === 'parada');
+  checar('estado volta a "parada"', (await naAba('window.__viAuditor.estado().ativo')) === false);
+
+  /* a aba empurra o log sozinha: preload -> main -> arquivo -> painel */
+  const linhasAntes = await rodar("document.querySelectorAll('#auditRows tr.audit-row').length");
+  const contaDaAba = {
+    uid: 'UID_SYNC',
+    email: 'vindadaaba@buslink24.com',
+    pw: 'senhaDaAba',
+    nick: 'VindaDaAba',
+    status: 'boa',
+    criadoEm: 1797400000000,
+    atualizadoEm: 1797400000000,
+    contagens: { fonte: 'perfil do jogo', miticos: { itens: 3, herois: 1, total: 4 }, supremos: { itens: 0, herois: 1, total: 1 } },
+    herois: [{ id: 5, nome: 'Elyon', r: 6, raridade: 'Supremo', poder: '1,1K', poderNumero: 1100, poderAproximado: true, potencial: 91, potencialFaixa: 'Fenomenal' }],
+  };
+  await naAba(`localStorage.setItem('vi_auditoria', ${JSON.stringify(JSON.stringify([contaDaAba]))})`);
+  await new Promise((r) => setTimeout(r, 4200)); // o preload empurra a primeira vez em ~2,5s
+
+  const salvoComSync = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8'));
+  checar('a aba empurra a auditoria para o launcher sozinha', salvoComSync.registros.some((r) => r.uid === 'UID_SYNC'));
+  const linhasDepois = await rodar("document.querySelectorAll('#auditRows tr.audit-row').length");
+  checar('painel ganha a conta nova sem clique', linhasDepois === linhasAntes + 1, `${linhasAntes} -> ${linhasDepois}`);
+  checar('aviso de conta nova aparece', /conta\(s\) nova\(s\)/.test(await rodar("(document.getElementById('auditToast') || {}).textContent || ''")));
+
+  // a mesma conta empurrada de novo não duplica
+  await naAba(`localStorage.setItem('vi_auditoria', ${JSON.stringify(JSON.stringify([{ ...contaDaAba, atualizadoEm: 1797400001000 }]))})`);
+  await new Promise((r) => setTimeout(r, 4200));
+  checar('empurrar a mesma conta de novo não duplica', (await rodar("document.querySelectorAll('#auditRows tr.audit-row').length")) === linhasDepois);
+
+  /* a mesma integração pela grade do launcher: "Entrar em todas" -> painel acompanha a aba */
+  const urlComJogo = urlDaAba.replace('?viTeste=1', '?viTeste=1&stub=1');
+  await rodar(`(() => { document.getElementById('urlInput').value = ${JSON.stringify(urlComJogo)}; document.getElementById('btnEnterAll').click(); return true; })()`);
+  await new Promise((r) => setTimeout(r, 2500)); // aba navega e o auditor entra
+  await rodar("document.getElementById('btnAuditBack').click()"); // fecha
+  await rodar("document.getElementById('btnAudit').click()"); // reabre e liga o acompanhamento
+  await new Promise((r) => setTimeout(r, 1500));
+  const statusMaratona = await rodar("document.getElementById('auditRunStatus').textContent");
+  checar('painel acompanha a maratona da aba em foco', /parada \(0\/4\)/.test(statusMaratona), statusMaratona);
+  checar('aba do launcher recebeu o auditor do bundle', (await rodar("document.querySelector('#grid webview').executeJavaScript('typeof window.__viAuditor', true)")) === 'object');
+
+  aba.destroy();
+  servidor.close();
 
   const errosPainel = await rodar("(() => { const t = document.getElementById('auditToast'); return t ? t.textContent : ''; })()");
   if (errosPainel && /Não consegui|Falha/.test(errosPainel)) checar('nenhum erro de painel', false, errosPainel);

@@ -33,11 +33,13 @@
       "auditoria.js",
       "auditoria-store.js",
       "auditoria-ipc.js",
+      "extensoes.js",
       "index.html",
       "popout.html",
       "styles.css",
       "extensaoExemplo/JustPokedex.js",
-      "extensaoExemplo2/piw-qol.user.js"
+      "extensaoExemplo2/piw-qol.user.js",
+      "extensaoExemplo3/valor-auditor.user.js"
     ],
     "win": {
       "target": [

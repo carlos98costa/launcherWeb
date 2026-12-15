@@ -22,7 +22,7 @@
     subtitle: document.getElementById('auditSubtitle'),
     stats: document.getElementById('auditStats'),
     search: document.getElementById('auditSearch'),
-    status: document.getElementById('auditStatus'),
+    filtro: document.getElementById('auditStatus'),
     sort: document.getElementById('auditSort'),
     table: document.getElementById('auditTable'),
     rows: document.getElementById('auditRows'),
@@ -34,6 +34,9 @@
     btnCsv: document.getElementById('btnAuditExportCsv'),
     btnClear: document.getElementById('btnAuditClear'),
     btnBack: document.getElementById('btnAuditBack'),
+    rodar: document.getElementById('btnAuditRodar'),
+    parar: document.getElementById('btnAuditParar'),
+    status: document.getElementById('auditRunStatus'),
   };
 
   const estado = {
@@ -491,10 +494,76 @@
 
     if (alvo === 'audit') {
       void carregar();
+      acompanharAuditor(true);
       el.search?.focus();
     } else {
+      acompanharAuditor(false);
       window.dispatchEvent(new Event('resize')); // a grade volta a ter tamanho: recalcula divisórias
     }
+  }
+
+  function webviewAlvo() {
+    const pane = painelAlvo();
+    return pane && pane._webview ? pane._webview : null;
+  }
+
+  /** conversa com o auditor injetado na aba em foco */
+  async function estadoDoAuditor() {
+    const webview = webviewAlvo();
+    if (!webview) return null;
+    try {
+      return await webview.executeJavaScript('(window.__viAuditor && window.__viAuditor.estado()) || null', true);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function comandarAuditor(acao, parametro) {
+    const webview = webviewAlvo();
+    if (!webview) {
+      toast('Abra pelo menos uma conta na grade primeiro', 'erro');
+      return null;
+    }
+    const codigo =
+      acao === 'iniciar'
+        ? `(() => (window.__viAuditor ? window.__viAuditor.iniciar(${Number(parametro) || 4}) : 'sem auditor'))()`
+        : `(() => (window.__viAuditor ? window.__viAuditor.parar() : 'sem auditor'))()`;
+    try {
+      const resposta = await webview.executeJavaScript(codigo, true);
+      if (resposta === 'sem auditor') toast('Essa aba não tem o auditor — abra o Valor Idle nela', 'erro');
+      return resposta;
+    } catch (err) {
+      toast('Não consegui falar com a aba: ' + err.message, 'erro');
+      return null;
+    }
+  }
+
+  function pintarStatus(estado) {
+    if (!el.status) return;
+    if (!estado) {
+      el.status.textContent = 'auditor não encontrado na aba em foco — abra valoridle.com.br nela';
+      el.status.dataset.ativo = '0';
+      return;
+    }
+    const partes = [estado.ativo ? `maratona ${estado.passo + 1}/${estado.total}` : `parada (${estado.passo}/${estado.total})`];
+    partes.push(estado.logado ? 'logado' : 'sem sessão');
+    if (estado.intervalo) partes.push(`intervalo ${estado.intervalo}s`);
+    const ultima = (estado.log || [])[0];
+    if (ultima) partes.push(ultima);
+    el.status.textContent = partes.join(' · ');
+    el.status.dataset.ativo = estado.ativo ? '1' : '0';
+  }
+
+  let timerStatus = 0;
+  function acompanharAuditor(ligado) {
+    if (timerStatus) {
+      clearInterval(timerStatus);
+      timerStatus = 0;
+    }
+    if (!ligado) return;
+    const tick = async () => pintarStatus(await estadoDoAuditor());
+    void tick();
+    timerStatus = setInterval(tick, 2500);
   }
 
   function painelAlvo() {
@@ -619,7 +688,7 @@
     estado.atualizadoEm = (payload && payload.atualizadoEm) || null;
   }
 
-  async function carregar() {
+  async function carregar({ dasAbas = true } = {}) {
     if (estado.carregando) return;
     estado.carregando = true;
     try {
@@ -632,6 +701,8 @@
     } finally {
       estado.carregando = false;
     }
+    // ao abrir, recolhe o que as abas abertas tiverem de mais novo, sem barulho
+    if (dasAbas) void puxarDasAbas({ silencioso: true });
   }
 
   function descreverResumo(resumoImport) {
@@ -658,10 +729,13 @@
     }
   }
 
-  async function puxarDasAbas() {
+  async function puxarDasAbas({ silencioso = false } = {}) {
     const abas = [...document.querySelectorAll('#grid webview')];
     const noJogo = abas.filter((webview) => /valoridle\.com\.br/.test(webview.getURL?.() || ''));
-    if (!noJogo.length) return toast('Nenhuma aba aberta no Valor Idle', 'erro');
+    if (!noJogo.length) {
+      if (!silencioso) toast('Nenhuma aba aberta no Valor Idle', 'erro');
+      return;
+    }
 
     const registros = [];
     let comDados = 0;
@@ -679,12 +753,15 @@
       }
     }
 
-    if (!registros.length) return toast(`${noJogo.length} aba(s) no jogo, nenhuma com auditoria salva`, 'erro');
+    if (!registros.length) {
+      if (!silencioso) toast(`${noJogo.length} aba(s) no jogo, nenhuma com auditoria salva`, 'erro');
+      return;
+    }
 
     const resultado = await window.launcher.viMerge(registros);
     aplicarDados(resultado);
     render();
-    toast(`Puxado de ${comDados} aba(s) · ` + descreverResumo(resultado && resultado.resumo));
+    if (!silencioso) toast(`Puxado de ${comDados} aba(s) · ` + descreverResumo(resultado && resultado.resumo));
   }
 
   const ESCAPE_CSV = (valor) => {
@@ -766,6 +843,18 @@
   /* --------------------------- boot --------------------------- */
 
   btnAudit.addEventListener('click', () => trocarVisao(visaoAtual() === 'audit' ? 'grid' : 'audit'));
+  el.rodar?.addEventListener('click', async () => {
+    if (!window.confirm('Criar e avaliar 4 contas na aba em foco?\nSe houver conta logada nela, o auditor sai dessa conta primeiro.')) return;
+    const resposta = await comandarAuditor('iniciar', 4);
+    if (resposta === 'iniciada') {
+      toast('Maratona iniciada na aba em foco — as contas aparecem aqui sozinhas');
+      trocarVisao('grid');
+    }
+  });
+  el.parar?.addEventListener('click', async () => {
+    const resposta = await comandarAuditor('parar');
+    if (resposta === 'parada') toast('Maratona interrompida');
+  });
   el.btnBack?.addEventListener('click', () => trocarVisao('grid'));
   el.btnImport?.addEventListener('click', () => el.file?.click());
   el.file?.addEventListener('change', (evento) => {
@@ -782,8 +871,8 @@
     estado.busca = el.search.value;
     render();
   });
-  el.status?.addEventListener('change', () => {
-    estado.filtro = el.status.value;
+  el.filtro?.addEventListener('change', () => {
+    estado.filtro = el.filtro.value;
     render();
   });
   el.sort?.addEventListener('change', () => {
@@ -794,6 +883,19 @@
   document.addEventListener('keydown', (evento) => {
     if (evento.key === 'Escape' && visaoAtual() === 'audit') trocarVisao('grid');
   });
+
+  // as abas do jogo avisam quando o auditor salvou algo novo (ver guest-preload.js)
+  try {
+    window.launcher.onViAuditoriaAtualizada((dados) => {
+      const resumo = (dados && dados.resumo) || {};
+      const novas = resumo.adicionados || 0;
+      if (!novas && !resumo.atualizados) return;
+      if (novas) toast(`${novas} conta(s) nova(s) vindas de ${dados.origem || 'uma aba'}`, 'ok');
+      if (visaoAtual() === 'audit') void carregar({ dasAbas: false });
+    });
+  } catch (err) {
+    console.warn('[auditoria] sem canal de atualização automática:', err && err.message);
+  }
 
   // a grade esconde-se por CSS quando o painel está aberto
   if (!document.body.dataset.view) document.body.dataset.view = 'grid';
