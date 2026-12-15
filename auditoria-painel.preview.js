@@ -69,7 +69,7 @@ app.whenReady().then(async () => {
     show: true,
     opacity: 0,
     width: 1440,
-    height: 900,
+    height: 1500, // alto o bastante para a ficha expandida caber na foto
     backgroundColor: '#050505',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, webviewTag: true, sandbox: false },
   });

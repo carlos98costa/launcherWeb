@@ -1045,6 +1045,10 @@ body[data-view="audit"] #grid {
   box-shadow: 0 0 0 2px rgba(230, 184, 0, 0.12);
 }
 
+.audit-cupons-editor[hidden] {
+  display: none; /* sem isto o display:flex ganharia do atributo hidden */
+}
+
 .audit-cupons-editor {
   display: flex;
   flex-direction: column;

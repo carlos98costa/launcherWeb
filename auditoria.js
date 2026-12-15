@@ -750,7 +750,8 @@
     if (el.btnCupons) {
       el.btnCupons.disabled = estado.selecionados.size === 0 || !!estado.fila;
       const quantos = cuponsDaConfig().length;
-      el.btnCupons.textContent = `🎟 Resgatar cupons ${estado.selecionados.size || ''}`.replace('  ', ' ') + ` (${quantos})`;
+      const escolhidas = estado.selecionados.size;
+      el.btnCupons.textContent = `🎟 Resgatar cupons${escolhidas ? ' (' + escolhidas + ')' : ''} · lista com ${quantos}`;
       el.btnCupons.title = `Tenta nos selecionados só os cupons que ainda não foram resgatados (lista com ${quantos})`;
     }
     if (el.cuponsQtd) el.cuponsQtd.textContent = String(cuponsDaConfig().length);
