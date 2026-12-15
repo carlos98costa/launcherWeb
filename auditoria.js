@@ -1523,11 +1523,7 @@
       fase(diag, 'lendo');
       const ficha = await ouParada(trabalho(webview, aba, uid));
 
-      if (deveFechar) {
-        fase(diag, 'fechando');
-        await grade.fecharAba(aba);
-        await liberarAba(aba);
-      }
+      if (deveFechar) fase(diag, 'fechando');
       return ficha;
     } catch (err) {
       // falhou em qualquer fase: leva junto o que o auditor anotou na aba
@@ -1540,6 +1536,12 @@
       if (webview) abasTrabalhando.delete(webview);
       abasDaFila.delete(Number(aba));
       if (captura) captura.remover();
+      // fecha a aba da conta terminada também quando ela FALHOU (login, outra conta, limite de
+      // rede…): antes só a que deu certo fechava e as que falhavam ficavam abertas acumulando
+      if (deveFechar) {
+        try { await grade.fecharAba(aba); } catch (_) {}
+        try { await liberarAba(aba); } catch (_) {}
+      }
       if (reservou) liberarReserva(aba);
     }
   }

@@ -745,8 +745,10 @@ async function principal() {
   await rodar('new Promise(r => setTimeout(r, 80))');
   const marcouQuebrada = await rodar("(() => { const b = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /VindaDaAba/.test(r.textContent)); if (!b) return false; const c = b.querySelector('.audit-sel'); c.checked = true; c.dispatchEvent(new Event('change')); return true; })()");
   checar('preparo da rodada com falha: conta marcada', marcouQuebrada === true, String(marcouQuebrada));
+  const fechadasAntesDaFalha = JSON.parse(await rodar('JSON.stringify(window.__fechadas)')).length;
   await rodar("document.getElementById('btnAuditAuditar').click()");
   await rodar("new Promise(r => { const t0 = Date.now(); (function v() { if (!window.__painelDebug().fila || Date.now() - t0 > 45000) return setTimeout(r, 400); setTimeout(v, 200); })(); })"); // espera a fila acabar
+  checar('a aba da conta que falhou também fecha', JSON.parse(await rodar('JSON.stringify(window.__fechadas)')).length === fechadasAntesDaFalha + 1);
   const historico2 = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-historico.json'), 'utf8')).execucoes;
   const rodadaFalha = historico2.find((e) => e.falhas > 0);
   checar('histórico registra a rodada com falha', !!rodadaFalha, JSON.stringify(historico2.map((e) => [e.total, e.ok, e.falhas])));

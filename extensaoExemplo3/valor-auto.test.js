@@ -97,7 +97,7 @@ test('tudo ligado por padrão: abre baú, depois equipa equipe e itens', async (
 test('o painel mostra os 10 interruptores', () => {
   const t = montar();
   assert.deepEqual(t.checks().map((c) => c['data-vi-auto']), ['baus', 'equiparItens', 'equiparEquipe', 'ovos', 'incubadora', 'diario', 'correio', 'cupons', 'limpar', 'reciclar']);
-  assert.deepEqual(t.checks().filter((c) => !c.checked).map((c) => c['data-vi-auto']), ['cupons'], 'só os cupons nascem desligados');
+  assert.deepEqual(t.checks().filter((c) => !c.checked).map((c) => c['data-vi-auto']), [], 'todos nascem ligados, cupons também');
 });
 
 test('interruptor de baú desligado: não abre nada no ciclo de 30 s', async () => {
@@ -195,7 +195,7 @@ test('incubadora desligada: não põe nem choca, mas o ovo comum segue', async (
   assert.ok(t.log.rk.includes('open:3'));
 });
 
-const TODOS_OFF = { baus: false, ovos: false, incubadora: false, diario: false, correio: false, cupons: false, reciclar: false };
+const TODOS_OFF = { v: 2, baus: false, ovos: false, incubadora: false, diario: false, correio: false, cupons: false, reciclar: false };
 const rotina = async () => { await pausa(); await pausa(); await pausa(); await pausa(); await pausa(); };
 
 test('diário: coleta presentes d/w/m, login e redes sociais; desligado não faz nada', async () => {
@@ -220,7 +220,13 @@ test('correio desligado não consulta a caixa', async () => {
   assert.deepEqual(t.log.outros, []);
 });
 
-test('cupons: nascem desligados; ligados resgatam cada código uma vez por conta', async () => {
+test('cupons: nascem ligados; um false salvo pela versão antiga não vale, um desligado agora vale', () => {
+  assert.equal(montar().cfg.cupons, true);
+  assert.equal(montar({ salvo: { baus: true, cupons: false } }).cfg.cupons, true, 'save antigo (sem v) volta a ligar');
+  assert.equal(montar({ salvo: { v: 2, cupons: false } }).cfg.cupons, false, 'desligado na versão nova fica desligado');
+});
+
+test('cupons: desligados não resgatam; ligados resgatam cada código uma vez por conta', async () => {
   const desligado = montar({ salvo: { ...TODOS_OFF } });
   await rotina();
   assert.deepEqual(desligado.log.outros.filter((x) => x.startsWith('code')), []);

@@ -12,17 +12,20 @@
   var KEYS = ['baus', 'ovos', 'incubadora', 'diario', 'correio', 'cupons', 'equiparItens', 'equiparEquipe', 'limpar', 'reciclar'];
   /* raridades do jogo (RAR): 0 Comum … 6 Supremo. limparAte / reciclarAte = dessa raridade para baixo (padrão Épico) */
   var RARIDADES = ['Comum', 'Incomum', 'Raro', 'Épico', 'Lendário', 'Mítico', 'Supremo'];
-  var CFG = { baus: true, ovos: true, incubadora: true, diario: true, correio: true, cupons: false, equiparItens: true, equiparEquipe: true, limpar: true, limparAte: 3, reciclar: true, reciclarAte: 3, cicloMs: 30000, ovoMs: 60000, rotinaMs: 300000, limparMs: 60000, limparPausaMs: 600000, gapMs: 220, maxPorCiclo: 400, acelerador: false, off: false };
+  var CFG = { baus: true, ovos: true, incubadora: true, diario: true, correio: true, cupons: true, equiparItens: true, equiparEquipe: true, limpar: true, limparAte: 3, reciclar: true, reciclarAte: 3, cicloMs: 30000, ovoMs: 60000, rotinaMs: 300000, limparMs: 60000, limparPausaMs: 600000, gapMs: 220, maxPorCiclo: 400, acelerador: false, off: false };
   try {
     var salvo = JSON.parse(localStorage.getItem(CHAVE) || 'null');
     if (salvo && typeof salvo === 'object') {
-      KEYS.forEach(function (k) { if (typeof salvo[k] === 'boolean') CFG[k] = salvo[k]; });
+      // v<2: "cupons" ainda nascia desligado e o gravar() guardava esse false de todas as contas;
+      // agora ele vem ligado, então um false antigo não vale (só o que a pessoa desligar daqui em diante)
+      var antigo = salvo.v !== 2;
+      KEYS.forEach(function (k) { if (typeof salvo[k] === 'boolean' && !(antigo && k === 'cupons')) CFG[k] = salvo[k]; });
       ['limparAte', 'reciclarAte'].forEach(function (k) { if (Number.isInteger(salvo[k]) && salvo[k] >= 0 && salvo[k] < RARIDADES.length) CFG[k] = salvo[k]; });
     }
   } catch (e) {}
   window.__AUTO = CFG;
   function gravar() {
-    var o = {};
+    var o = { v: 2 };
     KEYS.forEach(function (k) { o[k] = CFG[k]; });
     o.limparAte = CFG.limparAte;
     o.reciclarAte = CFG.reciclarAte;
