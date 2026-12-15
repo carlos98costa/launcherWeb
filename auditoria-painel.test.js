@@ -519,6 +519,10 @@ async function principal() {
     if (r.email) acc[r.email.toLowerCase()] = r.uid || '';
     return acc;
   }, {});
+  // auditoria em massa é só ler heróis e itens: a coleta de correio/baús vem desmarcada
+  checar('"auditar já pegando correio" vem desmarcado', (await rodar("document.getElementById('auditComCorreio').checked")) === false);
+  await rodar("document.getElementById('auditComCorreio').checked = true"); // o resto da suíte exercita o caminho com coleta
+  await rodar('window.__viLeituraEstavelMs = 60');                       // releituras até o save estabilizar, rápidas no teste
   await rodar(`(() => {
     window.__uidPorEmail = ${JSON.stringify(mapaUid)};
     window.__fechadas = [];
@@ -636,7 +640,11 @@ async function principal() {
               window.__maxParalelo = Math.max(window.__maxParalelo, window.__emAndamento);
               await new Promise((r) => setTimeout(r, 700));
               window.__emAndamento -= 1;
-              return window.__fichaPara(window.__uidPorEmail[login] || '', login);
+              // logo depois do login o jogo ainda está trazendo a conta do servidor: a 1ª leitura vem pela metade
+              window.__leiturasPorConta = window.__leiturasPorConta || {};
+              const n = (window.__leiturasPorConta[login] = (window.__leiturasPorConta[login] || 0) + 1);
+              const ficha = window.__fichaPara(window.__uidPorEmail[login] || '', login);
+              return n === 1 ? { ...ficha, herois: [], itens: [], itensInventario: 3 } : ficha;
             }
             return null;
           },

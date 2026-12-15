@@ -1360,6 +1360,8 @@
   /* ---------------- fila: auditar em massa o que foi selecionado ---------------- */
 
   const espera = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  /** intervalo entre as leituras do save até ele parar de mudar (os testes encurtam) */
+  const leituraEstavelMs = () => Number(window.__viLeituraEstavelMs) || 2500;
 
   /**
    * Espera a conta entrar no jogo. O jogo não expõe API em window (não existe
@@ -1425,13 +1427,34 @@
     return visto ? visto.uid : null;
   }
 
-  async function lerContaDaAba(webview) {
+  /** uma leitura do save da conta pedida (uid) — sem uid, o save mais recente da aba */
+  async function lerUmaVez(webview, uid) {
     const ficha = await webview.executeJavaScript(
-      '(window.__viAuditor && window.__viAuditor.auditarAgora) ? window.__viAuditor.auditarAgora() : null',
+      '(window.__viAuditor && window.__viAuditor.auditarAgora) ? window.__viAuditor.auditarAgora(' + JSON.stringify(uid || '') + ') : null',
       true,
     );
     if (!ficha) throw new Error('a aba não tem o auditor (página fora do Valor Idle?)');
     if (ficha.erro) throw new Error(ficha.erro);
+    return ficha;
+  }
+
+  const assinaturaDaFicha = (f) => [f.uid, f.heroisTotal, f.itensInventario, (f.herois || []).length, (f.itens || []).length, f.salvoEm].join('|');
+
+  /**
+   * Lê os heróis e itens da conta. Logo depois do login o jogo ainda está trazendo o
+   * progresso do servidor e regravando o save, então uma leitura só pegava a conta pela
+   * metade. Lê de novo até duas leituras seguidas darem o mesmo resultado (até ~20 s).
+   */
+  async function lerContaDaAba(webview, uid) {
+    let ficha = await lerUmaVez(webview, uid);
+    for (let volta = 0; volta < 8; volta += 1) {
+      await espera(leituraEstavelMs());
+      const nova = await lerUmaVez(webview, uid);
+      const igual = assinaturaDaFicha(nova) === assinaturaDaFicha(ficha);
+      ficha = nova;
+      if (igual) break;
+    }
+    if (uid && ficha.uid && ficha.uid !== uid) throw new Error('o save lido é de outra conta (' + String(ficha.uid).slice(0, 8) + '…)');
     return ficha;
   }
 
@@ -1662,8 +1685,8 @@
 
   /** audita a conta (perfil + heróis + itens) e grava */
   function auditarUmaConta(registro, opcoes) {
-    return comContaAberta(registro, opcoes, async (webview) => {
-      const ficha = await lerContaDaAba(webview);
+    return comContaAberta(registro, opcoes, async (webview, _aba, uid) => {
+      const ficha = await lerContaDaAba(webview, uid);
       await window.launcher.viMerge([ficha]);
       return ficha;
     });
@@ -1730,8 +1753,8 @@
 
   /** audita a conta e, na mesma aba, já pega o correio e abre os baús */
   function auditarECuidarNaConta(registro, opcoes) {
-    return comContaAberta(registro, opcoes, async (webview) => {
-      const ficha = await lerContaDaAba(webview);
+    return comContaAberta(registro, opcoes, async (webview, _aba, uid) => {
+      let ficha = await lerContaDaAba(webview, uid);
       await window.launcher.viMerge([ficha]);
       fase(opcoes && opcoes.diag, 'correio e baús');
       let coleta = null;
@@ -1748,6 +1771,16 @@
       } catch (err) {
         // a auditoria já está gravada; a coleta é um extra — segue e conta o motivo
         erroColeta = String((err && err.message) || err);
+      }
+      // o que saiu dos baús e do correio entrou na conta: lê de novo para o painel ficar com o estado final
+      if (coleta && !erroColeta) {
+        fase(opcoes && opcoes.diag, 'lendo de novo');
+        try {
+          ficha = await lerContaDaAba(webview, uid);
+          await window.launcher.viMerge([ficha]);
+        } catch (err) {
+          erroColeta = 'releitura depois da coleta: ' + String((err && err.message) || err);
+        }
       }
       return {
         ...ficha,
@@ -1885,6 +1918,13 @@
           console.warn('[auditoria] falha ao auditar', rotulo, erro);
         }
         await salvarCorrida({ ok: auditadas, falhas });
+        // o painel mostra o que foi lido assim que cada conta termina, não só no fim da fila.
+        // Só relê os dados: o carregar() também poda o mapa de abas e, com outras contas da fila
+        // reservando/liberando abas ao mesmo tempo, regravaria um mapa velho.
+        try {
+          aplicarDados(await window.launcher.viGet());
+          render();
+        } catch (_) {}
 
         estado.fila.ativas -= 1;
         estado.fila.atual.delete(rotulo);
