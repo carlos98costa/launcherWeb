@@ -1477,8 +1477,18 @@ function enterAll() {
   });
 }
 
+let filaDeAbas = Promise.resolve();
+
 /** Abre uma aba nova (a menor numeração livre) e devolve o id dela. */
 async function criarAba() {
+  // uma de cada vez: o painel pode pedir várias abas em paralelo e, sem isso,
+  // duas chamadas leem a mesma lista e escolhem o mesmo id
+  const vez = filaDeAbas.then(() => abrirAbaNova());
+  filaDeAbas = vez.catch(() => {});
+  return vez;
+}
+
+async function abrirAbaNova() {
   const open = getOpenAccounts();
   const used = new Set(open);
   let nextId = 1;

@@ -31,6 +31,7 @@
     btnCancelarFila: document.getElementById('btnAuditCancelarFila'),
     btnLimparSel: document.getElementById('btnAuditLimparSel'),
     fecharAbas: document.getElementById('auditFecharAbas'),
+    paralelas: document.getElementById('auditParalelas'),
     filaStatus: document.getElementById('auditFilaStatus'),
     table: document.getElementById('auditTable'),
     rows: document.getElementById('auditRows'),
@@ -56,6 +57,7 @@
     ordem: 'recentes',
     expandidos: new Set(),
     selecionados: new Set(),
+    reservadas: new Set(),
     fila: null,
     filaResumo: '',
     carregando: false,
@@ -620,7 +622,10 @@
     if (el.btnCancelarFila) el.btnCancelarFila.hidden = !estado.fila;
     if (el.filaStatus) {
       el.filaStatus.textContent = estado.fila
-        ? `auditando ${estado.fila.passo}/${estado.fila.total}: ${estado.fila.atual}${estado.fila.falhas ? ' · ' + estado.fila.falhas + ' falha(s)' : ''}`
+        ? `auditando ${estado.fila.passo}/${estado.fila.total}` +
+          (estado.fila.paralelas > 1 ? ` (${estado.fila.ativas} em paralelo)` : '') +
+          `: ${[...estado.fila.atual].join(', ')}` +
+          (estado.fila.falhas ? ` · ${estado.fila.falhas} falha(s)` : '')
         : estado.filaResumo || '';
       el.filaStatus.dataset.ativo = estado.fila ? '1' : '0';
     }
@@ -784,11 +789,34 @@
     return gravarContasEmUso(mapa);
   }
 
-  /** primeira aba aberta que não está rodando nenhuma conta */
+  /** primeira aba aberta que não está rodando nenhuma conta (nem reservada por outra) */
   function abaSemConta() {
     const mapa = contasEmUso();
     const abertas = window.__viGrade?.contasAbertas?.() || [];
-    return abertas.find((id) => !mapa[String(id)]) ?? null;
+    const ocupadas = new Set([...Object.keys(mapa), ...estado.reservadas].map(String));
+    return abertas.find((id) => !ocupadas.has(String(id))) ?? null;
+  }
+
+  /**
+   * Reserva uma aba para uma conta: usa uma livre ou cria uma nova. A reserva é
+   * marcada na hora (antes de qualquer await) para que duas contas em paralelo
+   * não peguem a mesma aba.
+   */
+  async function reservarAba() {
+    const grade = window.__viGrade;
+    if (!grade) throw new Error('a grade do launcher não respondeu');
+    const livre = abaSemConta();
+    if (livre != null) {
+      estado.reservadas.add(String(livre));
+      return livre;
+    }
+    const nova = await grade.criarAba();
+    estado.reservadas.add(String(nova));
+    return nova;
+  }
+
+  function liberarReserva(aba) {
+    estado.reservadas.delete(String(aba));
   }
 
   function painelAlvo() {
@@ -813,11 +841,12 @@
       return toast(`${registro.nick || registro.email} já está na aba ${jaRodando}`);
     }
 
-    let aba = abaSemConta();
-    if (aba == null) aba = await grade.criarAba();
-
+    const aba = await reservarAba();
     const pane = grade.panePorId(aba);
-    if (!pane) return toast('Não consegui preparar a aba ' + aba, 'erro');
+    if (!pane) {
+      liberarReserva(aba);
+      return toast('Não consegui preparar a aba ' + aba, 'erro');
+    }
 
     pane._pendingLogin = { email: registro.email, pw: registro.pw };
     if (pane._urlInput) pane._urlInput.value = URL_JOGO;
@@ -927,39 +956,46 @@
 
     let aba = abaDaConta(registro);
     if (aba != null && !grade.panePorId(aba)) aba = null;
+    let reservou = false;
     if (aba == null) {
-      aba = abaSemConta();
-      if (aba == null) aba = await grade.criarAba();
+      aba = await reservarAba();
+      reservou = true;
     }
 
-    const pane = grade.panePorId(aba);
-    if (!pane) throw new Error('não consegui preparar a aba ' + aba);
-    const webview = pane._webview;
-    if (!webview) throw new Error('a aba ' + aba + ' não tem navegador');
+    try {
+      const pane = grade.panePorId(aba);
+      if (!pane) throw new Error('não consegui preparar a aba ' + aba);
+      const webview = pane._webview;
+      if (!webview) throw new Error('a aba ' + aba + ' não tem navegador');
 
-    const precisaNavegar = !/valoridle\.com\.br/.test(urlDaAba(pane._webview));
-    pane._pendingLogin = { email: registro.email, pw: registro.pw };
-    if (pane._urlInput) pane._urlInput.value = URL_JOGO;
-    if (pane._webview && precisaNavegar) {
-      pane._webview.src = URL_JOGO;
-      pane._showWebview?.();
-    } else if (pane._pendingLogin) {
-      injetarLogin(pane); // já está no jogo: preenche o login na hora
+      const precisaNavegar = !/valoridle\.com\.br/.test(urlDaAba(webview));
+      pane._pendingLogin = { email: registro.email, pw: registro.pw };
+      if (pane._urlInput) pane._urlInput.value = URL_JOGO;
+      if (precisaNavegar) {
+        webview.src = URL_JOGO;
+        pane._showWebview?.();
+      } else {
+        injetarLogin(pane); // já está no jogo: preenche o login na hora
+      }
+      await marcarAba(aba, registro);
+
+      const uid = await esperarLogin(webview, registro.uid, precisaNavegar ? 70000 : 30000);
+      if (!uid) throw new Error('a conta não logou a tempo (aba ' + aba + ')');
+      if (registro.uid && uid !== registro.uid) {
+        avisar?.(`atenção: a aba ${aba} logou como ${String(uid).slice(0, 8)}…, não ${String(registro.uid).slice(0, 8)}…`);
+      }
+
+      const ficha = await lerContaDaAba(webview);
+      await window.launcher.viMerge([ficha]);
+
+      if (deveFechar) {
+        await grade.fecharAba(aba);
+        await liberarAba(aba);
+      }
+      return ficha;
+    } finally {
+      if (reservou) liberarReserva(aba);
     }
-    await marcarAba(aba, registro);
-
-    const uid = await esperarLogin(webview, registro.uid, precisaNavegar ? 70000 : 30000);
-    if (!uid) throw new Error('a conta não logou a tempo (aba ' + aba + ')');
-    if (registro.uid && uid !== registro.uid) avisar?.(`atenção: a aba ${aba} logou como ${String(uid).slice(0, 8)}…, não ${String(registro.uid).slice(0, 8)}…`);
-
-    const ficha = await lerContaDaAba(webview);
-    await window.launcher.viMerge([ficha]);
-
-    if (deveFechar) {
-      await grade.fecharAba(aba);
-      await liberarAba(aba);
-    }
-    return ficha;
   }
 
   async function auditarSelecionadas() {
@@ -972,36 +1008,64 @@
     const alvos = chaves.map((chave) => porChave.get(chave)).filter(Boolean);
     if (!alvos.length) return toast('As contas selecionadas não estão mais na lista', 'erro');
 
-    estado.fila = { total: alvos.length, passo: 0, feitas: 0, falhas: 0, atual: '', cancelar: false };
+    const pedidas = Math.max(1, Math.floor(Number(el.paralelas?.value) || 1));
+    const paralelas = Math.min(pedidas, alvos.length);
+    if (pedidas > 12) {
+      toast(`${pedidas} abas ao mesmo tempo: cada aba é um navegador inteiro, o computador vai sentir`, 'erro');
+    }
+
+    const pendentes = [...alvos];
+    estado.fila = {
+      total: alvos.length,
+      passo: 0,
+      feitas: 0,
+      falhas: 0,
+      ativas: 0,
+      atual: new Set(),
+      paralelas,
+      cancelar: false,
+    };
     estado.filaResumo = '';
     render();
 
     let auditadas = 0;
     let falhas = 0;
-    for (const registro of alvos) {
-      if (estado.fila.cancelar) break;
-      estado.fila.passo += 1;
-      estado.fila.atual = registro.nick || registro.email;
-      atualizarSelecao();
 
-      try {
-        await auditarUmaConta(registro, {
-          fecharAba: fecharAbas,
-          avisar: (texto) => toast(texto, 'erro'),
-        });
-        auditadas += 1;
-        estado.selecionados.delete(registro.chave);
-      } catch (err) {
-        falhas += 1;
-        console.warn('[auditoria] falha ao auditar', registro.nick || registro.email, err && err.message);
+    const trabalhador = async () => {
+      while (pendentes.length && !estado.fila.cancelar) {
+        const registro = pendentes.shift();
+        const rotulo = registro.nick || registro.email;
+        estado.fila.passo += 1;
+        estado.fila.ativas += 1;
+        estado.fila.atual.add(rotulo);
+        atualizarSelecao();
+
+        try {
+          await auditarUmaConta(registro, {
+            fecharAba: fecharAbas,
+            avisar: (texto) => toast(texto, 'erro'),
+          });
+          auditadas += 1;
+          estado.selecionados.delete(registro.chave);
+        } catch (err) {
+          falhas += 1;
+          console.warn('[auditoria] falha ao auditar', rotulo, err && err.message);
+        }
+
+        estado.fila.ativas -= 1;
+        estado.fila.atual.delete(rotulo);
+        estado.fila.feitas = auditadas;
+        estado.fila.falhas = falhas;
+        atualizarSelecao();
+        await espera(800);
       }
-      estado.fila.feitas = auditadas;
-      estado.fila.falhas = falhas;
-      atualizarSelecao();
-      await espera(800);
-    }
+    };
 
-    const resumo = `fila: ${auditadas}/${alvos.length} auditada(s)${falhas ? `, ${falhas} falha(s)` : ''}`;
+    await Promise.all(Array.from({ length: paralelas }, trabalhador));
+
+    const resumo =
+      `fila: ${auditadas}/${alvos.length} auditada(s)${falhas ? `, ${falhas} falha(s)` : ''}` +
+      (paralelas > 1 ? ` · ${paralelas} abas ao mesmo tempo` : '');
     estado.fila = null;
     estado.filaResumo = resumo;
     await carregar({ dasAbas: false });

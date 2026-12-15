@@ -51,17 +51,23 @@ PIW-QOL) e recebe o resultado no painel — sem Tampermonkey e sem copiar arquiv
 | **■ Parar** (em cada conta) | Audita a conta de novo (itens, heróis, contagens) e **só então** fecha a aba dela |
 | **Filtro de leitura** | Isola quem auditar: sem itens lidos, sem heróis lidos, nunca auditadas, dados com +7 dias, sem uid |
 | **Selecionar todas** | Marca o que está filtrado; a seleção **soma** ao trocar de filtro, então dá para montar o lote em etapas |
-| **↻ Auditar selecionadas** | Fila: uma conta por vez, numa aba própria — entra, audita, grava e fecha a aba (opcional) |
+| **abas ao mesmo tempo** | Quantas contas auditar em paralelo, **sem limite** (padrão 1). O launcher reusa abas livres e cria as que faltarem |
+| **↻ Auditar selecionadas** | Fila: cada conta numa aba própria — entra, audita, grava e fecha a aba (opcional) |
 | **■ Parar fila** | Interrompe a fila depois da conta que está rodando |
 | **Rodar 4 contas** / **Parar** | Comanda a maratona na aba em foco e mostra o passo atual ao vivo |
 
-O fluxo de auditoria em massa é: filtrar (ex.: *Ainda sem itens lidos*), **selecionar todas**,
-repetir com outro filtro se quiser, e **Auditar selecionadas**. A fila mostra o progresso
-(`auditando 3/20: Nick`) e o resultado (`fila: 20/20 auditada(s)`), reusando abas livres e
-criando novas quando todas estiverem ocupadas.
 | **Importar JSON** | Lê o arquivo exportado pelo auditor (roda antiga ou de outra máquina) |
 | **Puxar das abas** | Relê o log salvo nas abas; isso também acontece sozinho ao abrir o painel |
 | **Exportar JSON / CSV** | Backup com senhas (JSON) ou planilha sem senhas (CSV, com BOM para o Excel) |
+
+O fluxo de auditoria em massa é: filtrar (ex.: *Ainda sem itens lidos*), **selecionar todas**,
+repetir com outro filtro se quiser, escolher **quantas abas ao mesmo tempo** e **Auditar
+selecionadas**. A fila mostra o progresso (`auditando 3/20 (4 em paralelo): Nick…`) e o
+resultado (`fila: 20/20 auditada(s) · 4 abas ao mesmo tempo`).
+
+Sobre o paralelismo: o campo **não tem teto** — pedindo 20, ele abre 20. Cada aba é um
+navegador inteiro, então o limite prático é a memória da máquina (acima de 12 o painel avisa).
+As contas de um lote entram no jogo ao mesmo tempo e pela mesma rede.
 
 O painel lista cada conta com veredito (**Boa** = tem supremo, **Ruim**, **Parcial** quando o
 perfil não respondeu, **Sem veredito**, **Falhou**) e as contagens de míticos e supremos de

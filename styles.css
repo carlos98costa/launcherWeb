@@ -1102,6 +1102,23 @@ body[data-view="audit"] #grid {
   white-space: nowrap;
 }
 
+.audit-num {
+  width: 52px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid #242424;
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+  text-align: center;
+}
+
+.audit-num:focus {
+  outline: none;
+  border-color: var(--accent-dim);
+}
+
 .audit-bulk-check input,
 .audit-th-sel input,
 .audit-td-sel input {

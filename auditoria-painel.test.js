@@ -481,6 +481,10 @@ async function principal() {
   await rodar(`(() => {
     window.__uidPorEmail = ${JSON.stringify(mapaUid)};
     window.__fechadas = [];
+    window.__novasAbas = [];
+    window.__proximaAba = 9;
+    window.__emAndamento = 0;
+    window.__maxParalelo = 0;
     window.__fichaPara = (uid, email) => ({
       atualizadoEm: Date.now(),
       uid,
@@ -494,7 +498,7 @@ async function principal() {
     });
     // grade de mentira: cada aba "loga" na conta que o painel mandou e responde à auditoria
     window.__viGrade = {
-      criarAba: async () => 9,
+      criarAba: async () => { const id = window.__proximaAba++; window.__novasAbas.push(id); return id; },
       fecharAba: async (id) => { window.__fechadas.push(id); return true; },
       contasAbertas: () => [1, 2],
       panePorId: (id) => {
@@ -508,7 +512,13 @@ async function principal() {
             const acharEmail = /const ALVO = "([^"]*)"/.exec(c);
             if (acharEmail) login = acharEmail[1].toLowerCase();          // script de login do jogo
             if (c.includes('ACCT().user.uid')) return window.__uidPorEmail[login] || null;
-            if (c.includes('auditarAgora')) return window.__fichaPara(window.__uidPorEmail[login] || '', login);
+            if (c.includes('auditarAgora')) {
+              window.__emAndamento += 1;                                   // mede quantas abas leem ao mesmo tempo
+              window.__maxParalelo = Math.max(window.__maxParalelo, window.__emAndamento);
+              await new Promise((r) => setTimeout(r, 700));
+              window.__emAndamento -= 1;
+              return window.__fichaPara(window.__uidPorEmail[login] || '', login);
+            }
             return null;
           },
         };
@@ -536,6 +546,31 @@ async function principal() {
   checar('fila grava os itens lidos de cada conta', reauditadas.length === semItens, 'reauditadas=' + reauditadas.length);
   checar('fila atualiza heróis e contagens', reauditadas.length > 0 && reauditadas.every((r) => (r.herois || []).some((h) => h.nome === 'Zephyr') && r.contagens.supremos.total === 2), JSON.stringify(reauditadas.map((r) => [r.nick, (r.herois || []).length])));
   checar('fila libera as abas usadas', !(JSON.parse(fs.readFileSync(path.join(usuarioData, 'config.json'), 'utf8')).contasEmUso || {})['1']);
+
+
+  /* ---- abas ao mesmo tempo (paralelo, sem limite) ---- */
+
+  await filtrarPor('todos');
+  const tresMarcadas = await rodar("(()=>{const c=[...document.querySelectorAll('#auditRows .audit-sel')].slice(0,3);c.forEach(x=>{x.checked=true;x.dispatchEvent(new Event('change'));});return c.length})()");
+  checar('preparo do paralelo: 3 contas marcadas na mão', tresMarcadas === 3, 'marcadas=' + tresMarcadas);
+  await rodar("(()=>{const p=document.getElementById('auditParalelas');p.value='2';p.dispatchEvent(new Event('change'));return true})()");
+  checar('o campo aceita o valor sem limite', (await rodar("document.getElementById('auditParalelas').value")) === '2' && (await rodar("document.getElementById('auditParalelas').max")) === '', 'sem atributo max');
+
+  const fechadasAntes = JSON.parse(await rodar('JSON.stringify(window.__fechadas)')).length;
+  await rodar("document.getElementById('btnAuditAuditar').click()");
+  await rodar('new Promise(r => setTimeout(r, 400))');
+  const statusDurante = await rodar("document.getElementById('auditFilaStatus').textContent");
+  checar('status ao vivo diz quantas estão em paralelo', /\(2 em paralelo\)/.test(statusDurante), statusDurante);
+
+  await rodar('new Promise(r => setTimeout(r, 12000))');
+  const maxParalelo = await rodar('window.__maxParalelo || 0');
+  checar('abre exatamente o número de abas pedido ao mesmo tempo', maxParalelo === 2, 'máximo simultâneo=' + maxParalelo);
+  const statusFim = await rodar("document.getElementById('auditFilaStatus').textContent");
+  checar('fila paralela dá conta de todas as contas', /fila: 3\/3 auditada/.test(statusFim) && /2 abas ao mesmo tempo/.test(statusFim), statusFim);
+  const novasAbas = JSON.parse(await rodar('JSON.stringify(window.__novasAbas)'));
+  checar('cria aba nova quando as livres acabam (sem repetir id)', novasAbas.length === 1 && novasAbas[0] === 9, JSON.stringify(novasAbas));
+  const fechadasDepois = JSON.parse(await rodar('JSON.stringify(window.__fechadas)'));
+  checar('fecha a aba de cada conta do lote paralelo', fechadasDepois.length === fechadasAntes + 3, JSON.stringify(fechadasDepois));
 
   const errosPainel = await rodar("(() => { const t = document.getElementById('auditToast'); return t ? t.textContent : ''; })()");
   if (errosPainel && /Não consegui|Falha/.test(errosPainel)) checar('nenhum erro de painel', false, errosPainel);

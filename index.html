@@ -135,6 +135,10 @@
       <button id="btnAuditAuditar" class="btn-mini primary" type="button" title="Audita as contas selecionadas, uma por aba">↻ Auditar selecionadas</button>
       <button id="btnAuditCancelarFila" class="btn-mini" type="button" title="Interromper a fila depois da conta atual" hidden>■ Parar fila</button>
       <button id="btnAuditLimparSel" class="btn-mini" type="button" title="Limpar a seleção">Limpar seleção</button>
+      <label class="audit-bulk-check" title="Quantas contas auditar ao mesmo tempo. Sem limite: o launcher cria as abas que faltarem.">
+        <input type="number" id="auditParalelas" class="audit-num" min="1" step="1" value="1" aria-label="Quantas abas ao mesmo tempo" />
+        <span>abas ao mesmo tempo (sem limite)</span>
+      </label>
       <label class="audit-bulk-check">
         <input type="checkbox" id="auditFecharAbas" checked />
         <span>fechar a aba ao terminar cada conta</span>
