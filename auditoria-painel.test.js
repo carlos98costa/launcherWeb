@@ -533,7 +533,23 @@ async function principal() {
         const chaveAba = 'aba' + id;
         const pane = { dataset: { account: String(id) }, _urlInput: { value: '' }, _showWebview() {} };
         pane._webview = {
-          src: '',
+          _src: '',
+          get src() { return this._src; },
+          // navegar de verdade: about:blank sai da página e o clearAccount do painel apaga a sessão da
+          // aba; carregar o jogo dispara o dom-ready, que é quando o painel injeta o login pendente
+          set src(url) {
+            this._src = url;
+            if (url === 'about:blank') {
+              delete window.__loginPorAba[chaveAba];
+              window.__zeradas = (window.__zeradas || []).concat([id]);
+            } else if (/valoridle/.test(url)) {
+              setTimeout(() => {
+                const p = pane._pendingLogin;
+                pane._pendingLogin = null;
+                if (p && p.email) window.__loginPorAba[chaveAba] = String(p.email).toLowerCase();
+              }, 300);
+            }
+          },
           getURL: () => 'https://valoridle.com.br/',
           executeJavaScript: async (codigo) => {
             const c = String(codigo);
@@ -621,7 +637,7 @@ async function principal() {
   checar('preparo da fila: contas marcadas', antesDosFila.startsWith(semItens + ' selecionada'), antesDosFila);
 
   await rodar("document.getElementById('btnAuditAuditar').click()");
-  await rodar('new Promise(r => setTimeout(r, 12000))');
+  await rodar("new Promise(r => { const t0 = Date.now(); (function v() { if (!window.__painelDebug().fila || Date.now() - t0 > 45000) return setTimeout(r, 400); setTimeout(v, 200); })(); })"); // espera a fila acabar
   const espião = await rodar("JSON.stringify(window.__painelDebug ? window.__painelDebug() : null)");
   console.log('depois da fila:', espião);
   console.log('mapa email→uid:', await rodar("JSON.stringify(window.__uidPorEmail)").then((s) => s));
@@ -631,6 +647,9 @@ async function principal() {
   const fechadas = JSON.parse(await rodar('JSON.stringify(window.__fechadas)'));
   checar('fila fecha a aba de cada conta auditada', fechadas.length === semItens, JSON.stringify(fechadas));
   checar('fila limpa a seleção das contas já feitas', /nenhuma selecionada/.test(await rodar("document.getElementById('auditSelInfo').textContent")));
+  // a aba reaproveitada guardava a conta anterior e a fila lia a mesma conta de novo
+  const zeradas = JSON.parse(await rodar('JSON.stringify(window.__zeradas || [])'));
+  checar('cada conta entra numa aba zerada (sem a sessão da anterior)', zeradas.length >= semItens, JSON.stringify(zeradas));
 
   const salvoDepoisDaFila = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros;
   const reauditadas = salvoDepoisDaFila.filter((r) => r.itensInventario === 42);
@@ -653,7 +672,7 @@ async function principal() {
   const statusDurante = await rodar("document.getElementById('auditFilaStatus').textContent");
   checar('status ao vivo diz quantas estão em paralelo', /\(2 em paralelo\)/.test(statusDurante), statusDurante);
 
-  await rodar('new Promise(r => setTimeout(r, 12000))');
+  await rodar("new Promise(r => { const t0 = Date.now(); (function v() { if (!window.__painelDebug().fila || Date.now() - t0 > 45000) return setTimeout(r, 400); setTimeout(v, 200); })(); })"); // espera a fila acabar
   const maxParalelo = await rodar('window.__maxParalelo || 0');
   checar('abre exatamente o número de abas pedido ao mesmo tempo', maxParalelo === 2, 'máximo simultâneo=' + maxParalelo);
   const statusFim = await rodar("document.getElementById('auditFilaStatus').textContent");
@@ -679,7 +698,7 @@ async function principal() {
   await rodar('new Promise(r => setTimeout(r, 400))');
   const statusCupons = await rodar("document.getElementById('auditFilaStatus').textContent");
   checar('fila de cupons avisa que está resgatando', /resgatando \d+\/2/.test(statusCupons), statusCupons);
-  await rodar('new Promise(r => setTimeout(r, 8000))');
+  await rodar("new Promise(r => { const t0 = Date.now(); (function v() { if (!window.__painelDebug().fila || Date.now() - t0 > 45000) return setTimeout(r, 400); setTimeout(v, 200); })(); })"); // espera a fila acabar
   const statusFimCupons = await rodar("document.getElementById('auditFilaStatus').textContent");
   checar('fila de cupons termina e informa', /fila: 2\/2 com cupons rodados/.test(statusFimCupons), statusFimCupons);
   checar('fila de cupons fecha a aba de cada conta', JSON.parse(await rodar('JSON.stringify(window.__fechadas)')).length === fechadasAntesCupom + 2);
@@ -701,7 +720,7 @@ async function principal() {
   await rodar("(() => { const r = [...document.querySelectorAll('#auditRows tr.audit-row')].find(r => /ThiagoSantos503/.test(r.textContent)); const c = r.querySelector('.audit-sel'); c.checked = true; c.dispatchEvent(new Event('change')); })()");
   const chamadasAntes = await rodar('(window.__codigosRecebidos || []).length');
   await rodar("document.getElementById('btnAuditCorreioBaus').click()");
-  await rodar('new Promise(r => setTimeout(r, 2500))');
+  await rodar("new Promise(r => { const t0 = Date.now(); (function v() { if (!window.__painelDebug().fila || Date.now() - t0 > 45000) return setTimeout(r, 400); setTimeout(v, 200); })(); })"); // espera a fila acabar
   const rodadaCorreio = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-historico.json'), 'utf8')).execucoes[0];
   checar('correio e baús roda na conta selecionada', rodadaCorreio.tipo === 'correio_baus' && rodadaCorreio.ok === 1 && rodadaCorreio.falhas === 0, JSON.stringify([rodadaCorreio.tipo, rodadaCorreio.ok, rodadaCorreio.falhas]));
   checar('a coleta manda o script para a aba da conta', (await rodar('(window.__codigosRecebidos || []).length')) > chamadasAntes, String(await rodar('(window.__codigosRecebidos || []).length')) + ' > ' + chamadasAntes);
@@ -727,7 +746,7 @@ async function principal() {
   const marcouQuebrada = await rodar("(() => { const b = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /VindaDaAba/.test(r.textContent)); if (!b) return false; const c = b.querySelector('.audit-sel'); c.checked = true; c.dispatchEvent(new Event('change')); return true; })()");
   checar('preparo da rodada com falha: conta marcada', marcouQuebrada === true, String(marcouQuebrada));
   await rodar("document.getElementById('btnAuditAuditar').click()");
-  await rodar('new Promise(r => setTimeout(r, 6000))');
+  await rodar("new Promise(r => { const t0 = Date.now(); (function v() { if (!window.__painelDebug().fila || Date.now() - t0 > 45000) return setTimeout(r, 400); setTimeout(v, 200); })(); })"); // espera a fila acabar
   const historico2 = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-historico.json'), 'utf8')).execucoes;
   const rodadaFalha = historico2.find((e) => e.falhas > 0);
   checar('histórico registra a rodada com falha', !!rodadaFalha, JSON.stringify(historico2.map((e) => [e.total, e.ok, e.falhas])));

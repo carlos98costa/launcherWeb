@@ -1110,6 +1110,7 @@
     pane._pendingLogin = { email: registro.email, pw: registro.pw };
     if (pane._urlInput) pane._urlInput.value = URL_JOGO;
     if (pane._webview) {
+      await zerarAba(pane._webview, aba); // sem isso a aba reabre a conta que estava nela antes
       pane._webview.src = URL_JOGO;
       pane._showWebview?.();
     }
@@ -1449,6 +1450,24 @@
     if (diag) diag.fase = qual;
   }
 
+  /**
+   * Deixa a aba sem conta nenhuma: sai da página (o jogo grava o save ao sair, então
+   * isso vem antes) e apaga o armazenamento da partição dela (save, token, sessão).
+   */
+  async function zerarAba(webview, aba) {
+    try {
+      if (urlDaAba(webview)) {
+        webview.src = 'about:blank';
+        await espera(600);
+      }
+    } catch (_) {}
+    try {
+      await window.launcher.clearAccount(Number(aba));
+    } catch (err) {
+      console.warn('[auditoria] não consegui limpar a aba', aba, err && err.message);
+    }
+  }
+
   async function comContaAberta(registro, { fecharAba: deveFechar, avisar, diag, exigirUid }, trabalho) {
     fase(diag, 'preparando');
     if (exigirUid && (typeof registro.uid !== 'string' || !registro.uid.trim())) throw new Error('UID esperado ausente; operação bloqueada');
@@ -1477,7 +1496,11 @@
         captura = capturarConsole(webview, diag);
       }
 
-      const precisaNavegar = !/valoridle\.com\.br/.test(urlDaAba(webview));
+      // aba reaproveitada (ou recriada com o mesmo número): a partição persist:account-N ainda
+      // guarda o save e a sessão da conta anterior, e o jogo entra sozinho nela — a fila lia a
+      // mesma conta de novo. Zera a partição antes de pôr a conta nova.
+      if (reservou) await ouParada(zerarAba(webview, aba));
+      const precisaNavegar = reservou || !/valoridle\.com\.br/.test(urlDaAba(webview));
       pane._pendingLogin = { email: registro.email, pw: registro.pw };
       if (pane._urlInput) pane._urlInput.value = URL_JOGO;
       if (precisaNavegar) {
@@ -1492,8 +1515,9 @@
       const uid = await ouParada(esperarLogin(webview, registro.uid, precisaNavegar ? 70000 : 30000));
       if (!uid) throw new Error('a conta não logou a tempo (aba ' + aba + ')');
       if (registro.uid && uid !== registro.uid) {
-        if (exigirUid) throw new Error('UID divergente; operação bloqueada');
+        // ler e gravar seria auditar a conta errada (e marcar esta como feita): para aqui
         avisar?.(`atenção: a aba ${aba} logou como ${String(uid).slice(0, 8)}…, não ${String(registro.uid).slice(0, 8)}…`);
+        throw new Error(`a aba ${aba} entrou em outra conta (${String(uid).slice(0, 8)}…), não nesta`);
       }
 
       fase(diag, 'lendo');
