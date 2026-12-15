@@ -838,6 +838,8 @@ async function principal() {
   const botaoParar = await rodar("(() => { const b = document.getElementById('btnAuditCancelarFila'); return b && !b.hidden ? b.textContent.trim() : 'escondido'; })()");
   checar('o botão de parar aparece durante a fila', botaoParar === '■ Parar fila', botaoParar);
 
+  await rodar("window.__fechadas = []");
+  const tParada = Date.now();
   await rodar("document.getElementById('btnAuditCancelarFila').click()");
   const statusParando = await rodar("document.getElementById('auditFilaStatus').textContent");
   checar('o painel avisa que está parando', /parando/.test(statusParando), statusParando);
@@ -847,7 +849,12 @@ async function principal() {
   checar('a aba em uso recebe o pedido de parada', paradasRecebidas > 0, String(paradasRecebidas));
 
   const statusCancelado = await esperarFila();
+  const demoraParada = Date.now() - tParada;
   checar('a fila termina marcada como cancelada', /cancelada/.test(statusCancelado), statusCancelado);
+  checar('parar é instantâneo: não espera a conta (3 s) terminar', demoraParada < 2500, demoraParada + ' ms');
+  const fechadasNaParada = JSON.parse(await rodar('JSON.stringify(window.__fechadas)'));
+  checar('parar fecha a aba que estava em uso', fechadasNaParada.length >= 1, JSON.stringify(fechadasNaParada));
+  checar('parar libera as abas no config', !Object.keys(JSON.parse(fs.readFileSync(path.join(usuarioData, 'config.json'), 'utf8')).contasEmUso || {}).some((k) => fechadasNaParada.includes(Number(k))));
   const coletasDaParada = JSON.parse(await rodar("JSON.stringify(window.__coletas)"));
   checar('a fila cancelada não auditou as outras contas', coletasDaParada.length <= 1, JSON.stringify(coletasDaParada));
   const botaoVoltou = await rodar("(() => { const b = document.getElementById('btnAuditCancelarFila'); return b.textContent.trim() + '|' + (b.hidden ? 'escondido' : 'visivel'); })()");
@@ -855,7 +862,7 @@ async function principal() {
 
   await rodar('new Promise(r => setTimeout(r, 1500))');   // o histórico grava depois de a fila fechar
   const historicoParado = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-historico.json'), 'utf8')).execucoes.find((e) => e.cancelada);
-  checar('o histórico guarda a rodada cancelada', !!historicoParado && historicoParado.ok >= 1, JSON.stringify(historicoParado && [historicoParado.total, historicoParado.ok, historicoParado.cancelada]));
+  checar('o histórico guarda a rodada cancelada', !!historicoParado && historicoParado.falhas === 0 && historicoParado.total === 3, JSON.stringify(historicoParado && [historicoParado.total, historicoParado.ok, historicoParado.falhas, historicoParado.cancelada]));
   await rodar("window.__demora = 0");
 
   // ── adicionar conta na mão: o usuário digita só e-mail e senha ──

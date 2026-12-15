@@ -420,22 +420,44 @@
     return total ? Math.round((100 * soma) / total) : null;
   }
 
-  function atributosDoHeroi(h) {
+  /** valor = atributo base do herói; total/itens = o que o jogo mostra com itens, conjuntos e pet */
+  function atributosDoHeroi(h, totais) {
     var papel = papelDoHeroi(h);
     var principal = PRINCIPAL_DO_PAPEL[papel] || '';
-    var out = {}, i, chave, valor;
+    var out = {}, i, chave, valor, total;
     for (i = 0; i < STATS.length; i++) {
       chave = STATS[i];
       valor = Number(h.b && h.b[i]);
+      total = totais ? Number(totais[chave]) : NaN;
       out[chave] = {
         rotulo: ATRIBUTO_ROTULO[chave],
         curto: ATRIBUTO_CURTO[chave],
         valor: isFinite(valor) ? valor : null,
-        itens: null,
+        total: isFinite(total) ? Math.round(total) : null,
+        itens: isFinite(total) && isFinite(valor) ? Math.round(total - valor) : null,
         principal: chave === principal
       };
     }
     return out;
+  }
+
+  /** as funções de leitura do próprio jogo, expostas pelo hook (null se não estiverem lá) */
+  function regrasDoJogo() {
+    var V = window.__VI;
+    return V && typeof V.itemLines === 'function' && typeof V.heroCalc === 'function' ? V : null;
+  }
+  /** o objeto vivo do jogo (mesmo id) quando existe; senão o do save */
+  function objetoVivo(V, lista, id, reserva) {
+    try {
+      var vivos = V && V.S && V.S()[lista];
+      if (vivos) for (var k = 0; k < vivos.length; k++) if (vivos[k] && vivos[k].id === id) return vivos[k];
+    } catch (e) {}
+    return reserva;
+  }
+  /** "+26 Ataque" → "+26"; "Roubo de vida de 2%…" → "" */
+  function valorDaLinha(texto) {
+    var m = /^[+\-]?[\d.,]+%?/.exec(String(texto || '').trim());
+    return m ? m[0] : '';
   }
 
   /** nome do herói que está usando o item (o save guarda eq: { slot: idDoItem }) */
@@ -473,6 +495,13 @@
       if (!h) continue;
       ag = AGENTES[h.a | 0] || ['Herói ' + (h.a | 0), ''];
       var pot = potencialDoHeroi(h);
+      var jogo = regrasDoJogo();
+      var vivo = jogo ? objetoVivo(jogo, 'heroes', h.id, h) : h;
+      var calc = null;
+      if (jogo) {
+        try { if (typeof jogo.heroPot === 'function') pot = jogo.heroPot(vivo); } catch (e0) {}
+        try { calc = jogo.heroCalc(vivo); } catch (e1) { calc = null; }
+      }
       var equipados = [];
       for (var slot in (h.eq || {})) {
         var usado = porId[String(h.eq[slot])];
@@ -487,9 +516,10 @@
         nivel: h.lv | 0,
         potencial: pot,
         potencialFaixa: pot == null ? '' : faixaDePotencial(pot),
-        atributos: atributosDoHeroi(h),
+        atributos: atributosDoHeroi(h, calc && calc.raw),
+        poderNumero: calc && isFinite(calc.power) ? Math.round(calc.power) : null,
         equipados: equipados,
-        fonte: 'save do jogo'
+        fonte: calc ? 'save do jogo + cálculo do jogo' : 'save do jogo'
       });
     }
 
@@ -498,25 +528,45 @@
       var item = itensBrutos[i];
       if (!item || (item.r | 0) < 5) continue;
       var dono = heroiQueUsa(heroisBrutos, item.id);
-      var linhas = [];
-      for (var chave in (item.st || {})) {
-        if (!Object.prototype.hasOwnProperty.call(item.st, chave)) continue;
-        var valorStat = Number(item.st[chave]) || 0;
-        linhas.push({ valor: '+' + valorStat, texto: '+' + valorStat + ' ' + (ATRIBUTO_ROTULO[chave] || chave) });
+      var jogoI = regrasDoJogo();
+      var vivoI = jogoI ? objetoVivo(jogoI, 'items', item.id, item) : item;
+      var linhas = [], textos = null, incompleto = false;
+      if (jogoI) { try { textos = jogoI.itemLines(vivoI); } catch (e2) { textos = null; } }
+      if (textos && textos.length) {
+        for (var t = 0; t < textos.length; t++) linhas.push({ valor: valorDaLinha(textos[t]), texto: String(textos[t]) });
+      } else {
+        // sem as regras do jogo só dá para ler os atributos fixos (st): efeitos de habilidade/ídolo ficam de fora
+        for (var chave in (item.st || {})) {
+          if (!Object.prototype.hasOwnProperty.call(item.st, chave)) continue;
+          var valorStat = Number(item.st[chave]) || 0;
+          linhas.push({ valor: '+' + valorStat, texto: '+' + valorStat + ' ' + (ATRIBUTO_ROTULO[chave] || chave) });
+        }
+        incompleto = !!(item.md || item.idl || item.x);
+      }
+      var nomeItem = item.nm || ('item ' + item.id), refinoItem = Number(item.rf) || 0, conjuntoItem = item.set || '';
+      if (jogoI) {
+        try { nomeItem = jogoI.itemNm(vivoI) || nomeItem; } catch (e3) {}
+        try { refinoItem = Number(jogoI.rfLv(vivoI)) || 0; } catch (e4) {}
+        try {
+          var chaveConjunto = typeof jogoI.setKeyOf === 'function' ? jogoI.setKeyOf(vivoI) : '';
+          conjuntoItem = chaveConjunto ? ((jogoI.SETS && jogoI.SETS[chaveConjunto] && jogoI.SETS[chaveConjunto].n) || chaveConjunto) : '';
+        } catch (e5) {}
       }
       itens.push({
         id: item.id,
-        nome: item.nm || ('item ' + item.id),
+        nome: nomeItem,
         slot: item.s || '',
+        slotNome: (jogoI && jogoI.SLOT_NAME && jogoI.SLOT_NAME[item.s]) || '',
         r: item.r | 0,
         raridade: RN[item.r | 0] || '',
-        refino: Number(item.rf) || 0,
-        conjunto: item.set || '',
+        refino: refinoItem,
+        conjunto: conjuntoItem,
         bloqueado: !!item.lk,
-        equipadoEm: dono ? ((AGENTES[dono.a | 0] || ['', ''])[0] + ' · ' + item.s) : '',
+        equipadoEm: dono ? ((AGENTES[dono.a | 0] || ['', ''])[0] + ' · ' + ((jogoI && jogoI.SLOT_NAME && jogoI.SLOT_NAME[item.s]) || item.s)) : '',
         linhas: linhas,
+        linhasIncompletas: incompleto,
         st: item.st || {},
-        fonte: 'save do jogo'
+        fonte: jogoI ? 'save do jogo + regras do jogo' : 'save do jogo'
       });
     }
 
@@ -1151,11 +1201,47 @@
   }
   function caixaVisivel(classe) {
     var el = document.querySelector('#modalBox.' + classe);
-    return el && el.offsetParent !== null ? el : null;
+    if (!el) return null;
+    // o jogo esconde o painel com .hidden no #modal; offsetParent não serve (vira null numa aba
+    // em segundo plano / webview escondida e o auditor acharia que o painel nunca abriu)
+    var camada = document.getElementById('modal');
+    if (camada && camada.classList) return camada.classList.contains('hidden') ? null : el;
+    return el.offsetParent !== null ? el : null;
+  }
+  /**
+   * Clica no botão e espera o painel abrir, clicando DE NOVO a cada ~2,5 s. O botão do HUD já
+   * existe no HTML antes do jogo terminar de subir (os cliques só passam a valer depois que o
+   * jogo liga os eventos), então um clique único cedo demais não faz nada e o painel nunca abre.
+   */
+  async function abrirPainel(seletorBotao, classe, pronto, tentativas, mensagem) {
+    var i, botao, tela;
+    for (i = 0; i < tentativas; i++) {
+      checarParada();
+      if (caixaVisivel(classe) && (!pronto || pronto())) return;
+      if (i % 10 === 0) {
+        // outro painel aberto por cima (ex.: "Inventário cheio", o m-pick do jogo) engole o clique:
+        // fecha primeiro, senão o painel pedido nunca abre
+        if (modalAberto() && !caixaVisivel(classe)) { fecharModais(); await wait(400); }
+        botao = document.querySelector(seletorBotao);
+        if (botao && !caixaVisivel(classe)) { try { botao.click(); } catch (e) {} }
+      }
+      await wait(250);
+    }
+    if (caixaVisivel(classe) && (!pronto || pronto())) return;
+    var caixa = document.getElementById('modalBox');
+    tela = ' (botão ' + (document.querySelector(seletorBotao) ? 'existe' : 'ausente') +
+      ', painel: ' + (caixa ? String(caixa.className || '').trim() || 'vazio' : 'sem #modalBox') + ')';
+    throw new Error(mensagem + tela);
   }
   function fecharModais() {
-    var b = document.querySelector('.modal-box [data-act="closeModal"]');
+    var b = document.querySelector('.modal-box [data-act="closeModal"]') || document.querySelector('#modalBox [data-act="closeModal"]');
     if (b) { try { b.click(); } catch (e) {} }
+  }
+  /** há algum painel (modal) aberto agora? o jogo esconde a camada #modal com .hidden */
+  function modalAberto() {
+    var camada = document.getElementById('modal');
+    if (!camada || !camada.classList) return false;
+    return !camada.classList.contains('hidden') && !!document.getElementById('modalBox');
   }
   /**
    * O jogo recusa a conta nesta rede: a parede "LIMITE DE CONTAS NESTA REDE" (a rede já
@@ -1207,12 +1293,11 @@
   }
   async function abrirCorreio() {
     if (caixaVisivel('m-post')) return;
-    var botao = document.querySelector('[data-act="postOpen"]') || document.getElementById('postBtn');
-    if (!botao) throw new Error('não achei o botão do Correio nesta tela');
-    botao.click();
-    await esperarQue(function () {
-      return caixaVisivel('m-post') && (document.querySelector('.m-post .pst-list') || document.querySelector('.m-post .pst-empty'));
-    }, 60, 250, 'o Correio não abriu');
+    var seletor = document.querySelector('[data-act="postOpen"]') ? '[data-act="postOpen"]' : '#postBtn';
+    if (!document.querySelector(seletor)) throw new Error('não achei o botão do Correio nesta tela');
+    await abrirPainel(seletor, 'm-post', function () {
+      return document.querySelector('.m-post .pst-list') || document.querySelector('.m-post .pst-empty');
+    }, 160, 'o Correio não abriu');
   }
 
   /** pega todas as cartas do Correio e anota o que havia */
@@ -1270,16 +1355,31 @@
     await wait(500);
   }
 
+  /**
+   * O botão está clicável de fato? NÃO usar offsetParent: numa aba em segundo plano / webview
+   * escondida ele é null mesmo com o painel à vista, e o auditor concluía "não há mais baús"
+   * com 4 baús na tela (foi o que aconteceu nas contas de 15/12 01:39). A visibilidade vem do
+   * #modal (que o jogo esconde com .hidden) e o resto é o estado do próprio botão.
+   */
+  function visivelParaClique(el) {
+    if (!el) return false;
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+    var camada = document.getElementById('modal');
+    if (camada && camada.classList && camada.classList.contains('hidden')) return false;
+    return true;
+  }
   function botaoDeBau() {
     // "abre todos" (VIP) e "ABRIR 10" (abre um atrás do outro) rendem mais que o "abrir outro" (1 por vez)
+    if (!caixaVisivel('m-cxg')) return null;
     var ordem = ['openAllVip', 'openAuto', 'openMany', 'openW10', 'chestVip'];
     var i, el;
     for (i = 0; i < ordem.length; i++) {
       el = document.querySelector('#modalBox.m-cxg [data-act="' + ordem[i] + '"]');
-      if (el && !el.disabled && el.getAttribute('aria-disabled') !== 'true' && el.offsetParent !== null) return el;
+      if (visivelParaClique(el)) return el;
     }
     return null;
   }
+
   /** quantos baús ainda restam do tipo aberto (o próprio jogo diz no rótulo "(N)") */
   function bausRestantes() {
     var muitos = document.querySelector('#modalBox.m-cxg [data-act="openMany"]');
@@ -1298,10 +1398,17 @@
     var b = document.querySelector('#modalBox.m-cxg [data-act="openMany"], #modalBox.m-cxg [data-act="openAuto"]');
     return (b && b.getAttribute('data-k')) || '';
   }
-  /** botão de outro tipo de baú que ainda não foi tentado nesta passada */
+  /** botão de outro tipo de baú que ainda tem baú para abrir e não foi tentado nesta passada */
   function seletorNovo(visitados) {
     var todos = document.querySelectorAll('#modalBox.m-cxg [data-act="trayOpen"][data-k]');
-    var i, k;
+    var i, k, n;
+    for (i = 0; i < todos.length; i++) {
+      k = todos[i].getAttribute('data-k');
+      if (!k || visitados[k]) continue;
+      n = parseInt(String(todos[i].textContent || '').replace(/\D/g, ''), 10);
+      // o seletor mostra a quantidade: tipo vazio (0 ou sem número) fica para o fim
+      if (isFinite(n) && n > 0) return todos[i];
+    }
     for (i = 0; i < todos.length; i++) {
       k = todos[i].getAttribute('data-k');
       if (k && !visitados[k]) return todos[i];
@@ -1312,9 +1419,12 @@
   function bausNoTotal() {
     var t = 0, achou = false;
     var atual = bausRestantes();
+    var doTipo = tipoAberto();
     if (atual !== null) { t += atual; achou = true; }
     Array.prototype.forEach.call(document.querySelectorAll('#modalBox.m-cxg [data-act="trayOpen"][data-k]'), function (b) {
-      var n = parseInt(String(b.textContent || '').replace(/\D/g, ''), 10);
+      var k = b.getAttribute('data-k');
+      if (k && doTipo && k === doTipo) return;    // o tipo aberto já entrou como "atual" (não somar duas vezes)
+      var n = parseInt(String(b.textContent || '').replace(/[^0-9]/g, ''), 10);
       if (isFinite(n) && n > 0) { t += n; achou = true; }
     });
     return achou ? t : null;
@@ -1335,20 +1445,82 @@
     });
     return n;
   }
+  /**
+   * Caminho validado (userscript "VALOR IDLE auto"): abre pelo servidor com window.__VI.mkCall,
+   * que o hook (valor-hook.js) expõe. Lê o state, abre cada tipo em levas de até 200 e depois
+   * os baús de masmorra. Devolve true se usou a API, false se __VI não existe (aí vale a tela).
+   */
+  async function abrirBausPelaApi(r) {
+    var V = window.__VI;
+    if (!V || !V.mkCall || !V.ACCT || !V.ACCT().user) return false;
+    var st = await V.read('state', V.ACCT().user.uid);
+    if (!st || !st.chests) { r.baus.aviso = 'sem estado de baús do servidor'; return true; }
+    var tipos = ['branco', 'azul', 'dourado', 'vermelho'];
+    var antes = 0, i, k, n, g, c, res, j, e0, got, a, ks, dc = {}, dch;
+    for (i = 0; i < tipos.length; i++) antes += st.chests[tipos[i]] | 0;
+    r.baus.restantes = antes;
+    for (i = 0; i < tipos.length; i++) {
+      k = tipos[i]; n = st.chests[k] | 0; g = 0;
+      while (n > 0 && g++ < 8) {
+        checarParada();
+        c = Math.min(200, n);
+        var rr = await V.mkCall('chest', { k: k, n: c, key: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+        res = (rr && rr.res) || []; got = res.length;
+        if (!got) { r.baus.parou = 'servidor liberou 0 baú ' + k; break; }
+        r.baus.levas += 1; r.baus.abertos += got; n -= got;
+        for (j = 0; j < res.length; j++) {
+          e0 = res[j];
+          if (e0 && !e0.sold) r.baus.itens += 1;
+        }
+        await wait(220);
+      }
+      st.chests[k] = n;
+    }
+    // baús de masmorra
+    dch = (V.S && V.S().dchests) || [];
+    for (i = 0; i < dch.length; i++) { a = dch[i].c + ':' + dch[i].slot; dc[a] = (dc[a] || 0) + 1; }
+    ks = Object.keys(dc);
+    for (i = 0; i < ks.length; i++) {
+      checarParada();
+      a = ks[i].split(':');
+      var rd = await V.mkCall('chest', { k: a[0], slot: a[1], n: dc[ks[i]], key: 'md' + Date.now().toString(36) });
+      res = (rd && rd.res) || [];
+      r.baus.levas += 1; r.baus.abertos += res.length;
+      for (j = 0; j < res.length; j++) { e0 = res[j]; if (e0 && !e0.sold) r.baus.itens += 1; }
+      await wait(220);
+    }
+    if (r.baus.abertos > 0) {
+      try { await V.mkSync(); } catch (e1) {}
+      try { V.renderTop(); V.renderPanel(); } catch (e2) {}
+    }
+    var resta = 0;
+    for (i = 0; i < tipos.length; i++) resta += st.chests[tipos[i]] | 0;
+    r.baus.restantes = resta;
+    if (resta > 0 && !r.baus.parou) r.baus.parou = 'sobraram ' + resta + ' baú(s) após as levas';
+    if (!r.quieto || r.baus.abertos > 0) out('baús (API): ' + r.baus.abertos + ' aberto(s) em ' + r.baus.levas + ' leva(s) · restam ' + resta);
+    return true;
+  }
+  /** o __VI nasce com o jogo e o usuário logado só depois: espera um pouco antes de desistir da API */
+  function apiProntaParaBaus() {
+    var V = window.__VI;
+    return !!(V && V.mkCall && V.ACCT && V.ACCT().user);
+  }
   async function abrirBaus(r) {
+    try {
+      if (!apiProntaParaBaus()) {
+        await esperarQue(apiProntaParaBaus, 30, 500, null);          // até ~15 s
+      }
+      if (await abrirBausPelaApi(r)) return;
+      var V0 = window.__VI;
+      out('baús: sem API (__VI ' + (V0 ? 'existe' : 'ausente') + (V0 && V0.ACCT ? ', usuário ' + (V0.ACCT().user ? 'logado' : 'ausente') : '') + ') — uso a tela');
+    } catch (eApi) {
+      if (pararPedido()) throw eApi;
+      out('baús: API falhou (' + String((eApi && eApi.message) || eApi).slice(0, 60) + ') — tento pela tela');
+    }
     var abre = document.querySelector('[data-act="hudChest"]') || document.querySelector('#tabs [data-act="tab"][data-tab="baus"]');
     if (!abre) throw new Error('não achei o botão de baús nesta tela');
-    abre.click();
-    try {
-      await esperarQue(function () { return caixaVisivel('m-cxg') && document.querySelector('#modalBox.m-cxg #cxgBtns'); }, 60, 250, null);
-    } catch (e0) {}
-    if (!caixaVisivel('m-cxg')) {
-      // o jogo às vezes precisa de um segundo clique quando outro painel estava aberto
-      var deNovo = document.querySelector('[data-act="hudChest"]');
-      if (deNovo) { deNovo.click(); await wait(1200); }
-    }
-    await esperarQue(function () { return caixaVisivel('m-cxg') && document.querySelector('#modalBox.m-cxg #cxgBtns'); },
-      80, 250, 'o painel de baús não abriu');
+    await abrirPainel(document.querySelector('[data-act="hudChest"]') ? '[data-act="hudChest"]' : '#tabs [data-act="tab"][data-tab="baus"]',
+      'm-cxg', function () { return document.querySelector('#modalBox.m-cxg #cxgBtns'); }, 160, 'o painel de baús não abriu');
     // o painel monta vazio e só depois recebe a lista (é o servidor que manda os baús):
     // espera até aparecer um botão de abrir, um seletor de tipo, ou o aviso de que não há nada
     await esperarQue(function () {
@@ -1376,13 +1548,21 @@
           semBotao = 0;
           continue;
         }
-        // pode ser só o painel montando: insiste um pouco antes de dar por encerrado
-        if (semBotao++ < 6) { await wait(600); continue; }
+        // pode ser só o painel montando (o jogo remonta o #cxgBtns depois de cada leva):
+        // insiste ~8 s antes de dar por encerrado — antes eram 3,6 s e a conta parava
+        // com 4 baús na tela sem dizer nada no registro
+        if (semBotao++ < 12) { await wait(700); continue; }
+        var sobrou = bausNoTotal();
+        if (sobrou !== null) r.baus.restantes = sobrou;
+        // zero baú sobrando = acabou de verdade (sem motivo de parada)
+        if (sobrou) r.baus.parou = 'o jogo mostrou ' + sobrou + ' baú(s) mas não liberou o botão de abrir';
         break;
       }
       semBotao = 0;
       if (tipoAberto()) visitados[tipoAberto()] = true;
-      antes = bausRestantes();
+      // "antes" e "agora" têm de ser a MESMA medida (o total, não só o tipo aberto):
+      // misturar o contador do tipo com o total fazia a leva contar baús a menos
+      antes = bausNoTotal();
       if (antes !== null) r.baus.restantes = antes;
       var leva = botao.getAttribute('data-act');
       limparToasts();
@@ -1390,7 +1570,8 @@
       await esperarQue(function () { return document.querySelector('#modalBox.m-cxg .cxg.done'); }, 400, 250, null);
       await wait(600);
       r.baus.levas += 1;
-      r.baus.abertos += lerRecompensas(r);
+      var ganhos = lerRecompensas(r);
+      r.baus.itens = (r.baus.itens || 0) + ganhos;
       var aviso = (toastsLidos() || []).join(' · ');
       if (/j[áa] usou os|espere|limite/i.test(aviso)) {
         r.baus.aviso = aviso.slice(0, 160);
@@ -1406,6 +1587,9 @@
       }
       agora = bausNoTotal();
       if (agora !== null) r.baus.restantes = agora;
+      // "abertos" é o que o jogo descontou do contador (é o que o painel mostra); quando o painel
+      // não informa a contagem, vale a quantidade de prêmios que apareceu na tela
+      r.baus.abertos += (antes !== null && agora !== null && agora < antes) ? antes - agora : ganhos;
       if (antes !== null && agora !== null && agora >= antes && leva !== 'openW10' && leva !== 'openAllVip') {
         r.baus.parou = 'o jogo não descontou os baús (antes ' + antes + ', agora ' + agora + ')';
         break;
@@ -1415,6 +1599,7 @@
     if (voltas > 80) r.baus.parou = r.baus.parou || 'parei em 80 levas para não travar a fila';
     out('baús: ' + r.baus.abertos + ' aberto(s) em ' + r.baus.levas + ' leva(s)' +
       (r.baus.restantes !== null ? ' · restam ' + r.baus.restantes : '') +
+      (r.baus.itens ? ' · ' + r.baus.itens + ' prêmio(s)' : '') +
       (r.baus.parou ? ' · ' + r.baus.parou : ''));
   }
 
@@ -1429,7 +1614,7 @@
       fase: 'início',
       erro: null,
       correio: { cartas: 0, pendentes: 0, pegas: 0, resumo: [], aviso: '' },
-      baus: { abertos: 0, levas: 0, restantes: null, herois: 0, raridades: {}, nomes: [], aviso: '', parou: '' },
+      baus: { abertos: 0, levas: 0, restantes: null, itens: 0, herois: 0, raridades: {}, nomes: [], aviso: '', parou: '' },
       cupons: null,
       cuponsEm: 0,
       em: Date.now()
@@ -1573,23 +1758,25 @@
     },
     /**
      * Rodada de cupons pela tela do Correio: tenta só os códigos que ainda não foram
-     * resgatados nesta conta. Aceita lista (texto/array) ou { cupons, jaFeitos }.
+     * resolvidos nesta conta (nenhuma resposta do jogo ainda). Aceita lista (texto/array)
+     * ou { cupons, jaFeitos, email }.
      */
     resgatarCuponsAgora: async function (entrada) {
       var travadaAqui = limiteDeRede();
       if (travadaAqui) return { erro: travadaAqui, limiteRede: true };
       var sessao = sessaoDaAba();
       if (!sessao) return { erro: 'sem save nesta aba (conta não está logada aqui)' };
-      var lista = entrada, jaFeitos = {};
+      var lista = entrada, jaFeitos = {}, email = '';
       if (entrada && !Array.isArray(entrada) && typeof entrada === 'object') {
         lista = entrada.cupons || entrada.lista || '';
         jaFeitos = entrada.jaFeitos || {};
+        email = String(entrada.email || '');
       }
       var texto = Array.isArray(lista) ? lista.join(' ') : String(lista || cfg.codes || '');
       var codes = texto.split(/[\s,;]+/).filter(Boolean);
       if (!codes.length) return { erro: 'nenhum cupom informado' };
 
-      if (!Object.keys(jaFeitos).length) jaFeitos = cuponsDoRegistro('');
+      if (!Object.keys(jaFeitos).length) jaFeitos = cuponsDoRegistro(email);
       var r;
       try {
         r = await resgatarCupons(codes, jaFeitos, false);

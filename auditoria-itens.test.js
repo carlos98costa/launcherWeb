@@ -401,6 +401,64 @@ assert.strictEqual(fichaDoSave.baús.abertos, 33);
 assert.strictEqual(fichaDoSave.nome, 'ShadowWolf');
 console.log('save lido:', JSON.stringify({ uid: fichaDoSave.uid, herois: fichaDoSave.heroisTotal, itens: fichaDoSave.itensInventario, supremos: fichaDoSave.contagens.supremos.total, thorum: [thorum.potencial, thorum.potencialFaixa, thorum.equipados] }));
 
+// ---- itens de Capacete/Acessório e status do herói, pelas regras do próprio jogo ----------------
+// O Capacete guarda efeitos em `md` e o Acessório em `idl` (não em `st`): sem as funções do jogo
+// (expostas pelo hook) essas linhas saíam vazias. Com elas, vem o texto que o jogo mostra.
+const SALVOS_JOGO = {
+  'valor-idle-save-v1:UID_JOGO': JSON.stringify({
+    savedAt: 1_700_000_000_000,
+    heroes: [{ id: 1, a: 7, r: 6, lv: 60, b: [90, 100, 80, 40, 70, 20], eq: { habilidade: 51, idolo: 52 } }],
+    items: [
+      { id: 51, s: 'habilidade', r: 6, nm: 'capuz_x', rf: 3, md: { abilPow: 0.6 } },
+      { id: 52, s: 'idolo', r: 5, nm: 'anel_y', idl: [{ k: 'healPow', v: 0.4 }] },
+    ],
+  }),
+  'rkAt_UID_JOGO': 'tok',
+};
+global.localStorage = {
+  get length() { return Object.keys(SALVOS_JOGO).length; },
+  key: (i) => Object.keys(SALVOS_JOGO)[i] || null,
+  getItem: (k) => (k in SALVOS_JOGO ? SALVOS_JOGO[k] : null),
+  setItem: () => {},
+};
+global.window.__VI = {
+  itemLines: (e) => (e.md ? ['+60% Poder das habilidades'] : ['Suas curas curam +40%']),
+  itemNm: (e) => (e.nm === 'capuz_x' ? 'Capuz Sombrio' : 'Anel de Safira') + (e.rf ? ' +' + e.rf : ''),
+  rfLv: (e) => e.rf || 0,
+  setKeyOf: () => '',
+  SETS: {},
+  SLOT_NAME: { habilidade: 'Capacete', idolo: 'Acessório' },
+  heroPot: () => 77,
+  heroCalc: () => ({ power: 12345.6, raw: { atk: 190, def: 400, as: 80, ms: 40, crit: 70, sup: 20 } }),
+  S: () => ({ heroes: [], items: [] }),
+};
+const comRegras = auditarDoSave('UID_JOGO');
+const capuz = comRegras.itens.find((i) => i.slot === 'habilidade');
+assert.strictEqual(capuz.nome, 'Capuz Sombrio +3', 'nome de exibição do jogo, com o refino');
+assert.strictEqual(capuz.slotNome, 'Capacete', 'slot com o nome que o jogo mostra');
+assert.deepStrictEqual(capuz.linhas.map((l) => l.texto), ['+60% Poder das habilidades'], 'efeito do Capacete (md) lido');
+assert.strictEqual(capuz.linhas[0].valor, '+60%');
+assert.strictEqual(capuz.refino, 3);
+assert.strictEqual(capuz.linhasIncompletas, false);
+assert.strictEqual(capuz.equipadoEm, 'Thorum · Capacete');
+const anel = comRegras.itens.find((i) => i.slot === 'idolo');
+assert.deepStrictEqual(anel.linhas.map((l) => l.texto), ['Suas curas curam +40%'], 'efeito do Acessório (idl) lido');
+const heroiJogo = comRegras.herois[0];
+assert.strictEqual(heroiJogo.potencial, 77, 'potencial vem da função do jogo');
+assert.strictEqual(heroiJogo.poderNumero, 12346);
+assert.strictEqual(heroiJogo.atributos.def.valor, 100, 'valor = atributo base');
+assert.strictEqual(heroiJogo.atributos.def.total, 400, 'total = o que o jogo mostra com itens');
+assert.strictEqual(heroiJogo.atributos.def.itens, 300, 'bônus dos itens = total - base');
+assert.strictEqual(heroiJogo.atributos.atk.itens, 100);
+
+// sem as funções do jogo: lê o que dá (st) e AVISA que os efeitos de habilidade/ídolo não foram lidos
+global.window.__VI = null;
+const semRegras = auditarDoSave('UID_JOGO');
+const capuzSem = semRegras.itens.find((i) => i.slot === 'habilidade');
+assert.strictEqual(capuzSem.linhasIncompletas, true, 'não finge que leu o efeito');
+assert.strictEqual(semRegras.herois[0].atributos.def.itens, null, 'sem cálculo do jogo não inventa bônus');
+console.log('OK: itens de Capacete/Acessório, nome com refino, slot e bônus dos atributos vêm das regras do jogo; sem elas avisa "incompleto"');
+
 // aba sem save nenhum: o auditor avisa em vez de inventar
 global.localStorage = { length: 0, key: () => null, getItem: () => null, setItem: () => {} };
 assert.strictEqual(sessaoDaAba(), null, 'sem save não existe sessão');

@@ -1208,6 +1208,14 @@ body[data-view="audit"] #grid {
   color: #ff8f98;
 }
 
+.audit-hist-conta.is-aviso {
+  background: rgba(240, 180, 60, 0.07);
+}
+
+.audit-hist-conta.is-aviso .audit-hist-marca {
+  color: #f0b43c;
+}
+
 .audit-hist-nick {
   min-width: 120px;
 }

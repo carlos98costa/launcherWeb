@@ -1,94 +1,378 @@
+/**
+ * Teste do caminho "correio + baús" do auditor injetado (extensaoExemplo3/valor-auditor.user.js).
+ *
+ * Monta um DOM falso que imita a tela do jogo (HUD, #modal, #modalBox.m-post / .m-cxg,
+ * #cxgBtns, seletor de tipos, .cxg.done, #toasts) e roda `__viAuditor.abrirBaus` /
+ * `cuidarDaConta` de verdade.
+ *
+ * Regra que este teste existe para travar: em aba em segundo plano (webview escondida) o
+ * `offsetParent` de TODO elemento é null. A versão antiga do `botaoDeBau()` filtrava por
+ * `offsetParent !== null`, não achava botão nenhum e encerrava a conta com baús na tela
+ * sem gravar motivo (15/12 01:39, conta MarinaSilva162: 1 aberto e 4 restantes).
+ */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function setup({ letters = ['a'], vip = true, chestCount = 2, stuck = false, offline = false } = {}) {
-  let page = 'game', clicks = [], remaining = [...letters], count = chestCount;
-  const button = (fn, extra = {}) => Object.assign({ disabled: false, getAttribute: () => null, click: fn }, extra);
-  const doc = {
-    getElementById: () => null,
-    querySelectorAll(sel) {
-      return sel === '[data-act="postGet"][data-id]' && page === 'mail'
-        ? remaining.map(id => ({ getAttribute: () => id })) : [];
+const CAMINHO = __dirname + '/valor-auditor.user.js';
+
+/** elemento falso: offsetParent null por padrão, como numa aba em segundo plano */
+function el(extra = {}) {
+  return Object.assign(
+    {
+      offsetParent: null, // <- o ponto do teste: não serve para decidir visibilidade
+      disabled: false,
+      dataset: {},
+      className: '',
+      textContent: '',
+      innerText: '',
+      style: {},
+      children: [],
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      addEventListener() {},
+      appendChild(c) { this.children.push(c); },
+      removeChild() {},
+      setAttribute() {},
+      getAttribute: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      focus() {},
+      click() {},
+      remove() {},
     },
-    querySelector(sel) {
-      if (sel === '#postBtn, [data-act="postOpen"]') return button(() => { clicks.push('postOpen'); page = 'mail'; });
-      if (sel === '.pst-list') return page === 'mail' ? { textContent: offline ? 'O Correio ainda não está ligado no servidor.' : '' } : null;
-      if (sel === '.pst-list .pst-empty') return page === 'mail' && (!remaining.length || offline) ? { textContent: offline ? 'O Correio ainda não está ligado no servidor.' : 'Nenhuma carta por enquanto.' } : null;
-      if (sel === '.pst-list .pst-m') return page === 'mail' && remaining.length ? {} : null;
-      if (sel === '[data-act="postGet"][data-id]') return page === 'mail' && remaining.length ? button(() => { clicks.push('postGet'); if (!stuck) remaining.shift(); }, { getAttribute: () => remaining[0] }) : null;
-      if (sel === '#modalBox [data-act="closeModal"]') return page === 'mail' ? button(() => { clicks.push('close'); page = 'game'; }) : null;
-      if (sel === '[data-act="tab"][data-tab="baus"]') return button(() => { clicks.push('baus'); page = 'chests'; });
-      if (sel === '[data-act="openAllVip"]') return page === 'chests' ? button(() => { clicks.push('vip'); if (!stuck) count = 0; }, { disabled: count === 0, classList: { contains: c => c === (vip ? 'on' : 'lock') } }) : null;
-      return null;
-    }
-  };
-  const win = { __viForcarHost: true };
-  const context = { window: win, document: doc, location: { hostname: 'localhost' }, localStorage: { getItem: () => null, setItem() {} }, console, Date, Promise, setTimeout(fn, ms) { if (ms === 1000) return 0; return setTimeout(fn, 0); } };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/valor-auditor.user.js', 'utf8'), context);
-  return { api: win.__viAuditor, clicks };
+    extra,
+  );
 }
 
-test('coleta explícita usa controles DOM e abertura VIP', async () => {
-  const { api, clicks } = setup();
-  assert.equal(typeof api.coletarCorreioEAbrirBaus, 'function');
-  const r = await api.coletarCorreioEAbrirBaus();
-  assert.equal(r.erro, undefined);
-  assert.equal(r.cartasConfirmadas, 1);
-  assert.deepEqual(clicks, ['postOpen', 'postGet', 'close', 'baus', 'vip']);
+/** troca a classList do elemento falso por uma que guarda os nomes de verdade */
+function classeLista(alvo, classes) {
+  const nomes = String(classes).split(' ').filter(Boolean);
+  alvo.classList = {
+    add: (c) => { if (!nomes.includes(c)) nomes.push(c); },
+    remove: (c) => { const i = nomes.indexOf(c); if (i >= 0) nomes.splice(i, 1); },
+    toggle() {},
+    contains: (c) => nomes.includes(c),
+  };
+  return alvo;
+}
+
+/**
+ * Jogo falso. `baus` é { tipo: quantidade }; `vip` liga o "abrir todos"; `travado` faz o
+ * botão abrir mas não descontar; `semBotao` deixa os baús na tela com o botão desabilitado;
+ * `atraso` exige N buscas até o painel montar os botões.
+ */
+function montarJogo(opcoes = {}) {
+  const o = Object.assign({ baus: { branco: 5 }, vip: true, travado: false, semBotao: false, atraso: 0, cartas: 0, parede: false }, opcoes);
+  const estado = {
+    painel: false,
+    bloqueio: !!o.bloqueio,
+    correio: false,
+    tipo: Object.keys(o.baus)[0] || 'branco',
+    restantes: { ...o.baus },
+    cartas: o.cartas,
+    premios: 0,
+    done: false,
+    buscas: 0,
+    ultimaLeva: 0,
+    cliques: [],
+    toasts: [],
+  };
+
+  const descontar = (tipo, quantos) => {
+    if (o.travado) return 0;
+    const n = Math.min(quantos, estado.restantes[tipo] || 0);
+    estado.restantes[tipo] = (estado.restantes[tipo] || 0) - n;
+    estado.premios += n;
+    return n;
+  };
+
+  const painelEl = classeLista(el(), 'modal-box m-cxg');
+
+  const botao = (act, aoClicar, extra = {}) => el(Object.assign({
+    dataset: { act },
+    click() { estado.cliques.push(act); aoClicar(); },
+  }, extra));
+
+  /** baús são abertos em levas; o jogo marca .cxg.done quando a leva termina */
+  const abrirLeva = (tipo, quantos) => {
+    estado.done = false;
+    const n = descontar(tipo, quantos);
+    estado.ultimaLeva = n;
+    if (n > 0) estado.done = true;
+  };
+
+  const seletorTipo = (k) => botao('trayOpen', () => { estado.tipo = k; }, {
+    dataset: { act: 'trayOpen', k },
+    textContent: 'Baús ' + k + ' ' + (estado.restantes[k] || 0),
+    getAttribute: (n) => (n === 'data-k' ? k : null),
+  });
+
+  function procurar(sel) {
+    if (sel === '[data-act="hudChest"]') return botao('hudChest', () => { if (estado.bloqueio) return; estado.painel = true; estado.buscas = 0; });
+    if (sel === '[data-act="postOpen"]') return botao('postOpen', () => { estado.correio = true; });
+    if (sel === '#modalBox.m-cxg') return estado.painel ? painelEl : null;
+    if (sel === '#modalBox.m-post') return estado.correio ? el() : null;
+    if (sel === '#modalBox.m-cxg #cxgBtns') {
+      if (!estado.painel) return null;
+      estado.buscas += 1;
+      return estado.buscas > o.atraso ? el() : null;
+    }
+    if (sel === '.m-post .pst-empty') return estado.correio && !estado.cartas ? el({ textContent: 'Nenhuma carta por enquanto.' }) : null;
+    if (sel === '.m-post .pst-list') return estado.correio && estado.cartas ? el() : null;
+    if (sel === '.m-post [data-act="postAll"]') {
+      return estado.correio && estado.cartas
+        ? botao('postAll', () => {
+          estado.toasts = [estado.cartas + ' cartas abertas. Os prêmios já estão na sua conta.'];
+          estado.cartas = 0;
+        })
+        : null;
+    }
+    if (sel === '.m-post .pst-list [data-act="postGet"]') return null;
+    if (sel === '.modal-box [data-act="closeModal"]') return el({ click: () => { estado.cliques.push('closeModal'); estado.painel = false; estado.correio = false; estado.bloqueio = false; } });
+    if (sel === '#modalBox.m-cxg [data-act="openAllVip"]') {
+      if (!estado.painel || !o.vip) return null;
+      if ((estado.restantes[estado.tipo] || 0) <= 0) return null;
+      // como no jogo: o botão existe sempre, mas o servidor o deixa desabilitado enquanto não pode abrir
+      return botao('openAllVip', () => { if (!o.semBotao) abrirLeva(estado.tipo, estado.restantes[estado.tipo] || 0); }, { disabled: !!o.semBotao });
+    }
+    if (sel === '#modalBox.m-cxg [data-act="openAllVip"] small') return el({ textContent: String(estado.restantes[estado.tipo] || 0) });
+    if (sel === '#modalBox.m-cxg [data-act="openAuto"]') {
+      if (!estado.painel) return null;
+      if ((estado.restantes[estado.tipo] || 0) <= 0) return null;
+      return botao('openAuto', () => { if (!o.semBotao) abrirLeva(estado.tipo, 10); }, {
+        disabled: !!o.semBotao,
+        dataset: { act: 'openAuto', k: estado.tipo },
+        getAttribute: (n) => (n === 'data-k' ? estado.tipo : null),
+      });
+    }
+    if (sel === '#modalBox.m-cxg [data-act="openMany"]') {
+      if (!estado.painel) return null;
+      if ((estado.restantes[estado.tipo] || 0) <= 0) return null;
+      return botao('openMany', () => { if (!o.semBotao) abrirLeva(estado.tipo, 1); }, {
+        disabled: !!o.semBotao,
+        dataset: { act: 'openMany', k: estado.tipo },
+        textContent: 'Abrir outro (' + (estado.restantes[estado.tipo] || 0) + ')',
+        getAttribute: (n) => (n === 'data-k' ? estado.tipo : null),
+      });
+    }
+    if (sel === '#modalBox.m-cxg .cxg.done') return estado.done ? el() : null;
+    return null;
+  }
+
+  const doc = {
+    body: Object.assign(el(), {
+      textContent: o.parede
+        ? 'LIMITE DE CONTAS NESTA REDE\nEsta rede já tem 4 contas do VALOR IDLE.\nNão deu para carregar seu progresso agora.'
+        : '',
+      innerText: o.parede
+        ? 'LIMITE DE CONTAS NESTA REDE\nEsta rede já tem 4 contas do VALOR IDLE.\nNão deu para carregar seu progresso agora.'
+        : 'Correio',
+    }),
+    createElement: () => el(),
+    getElementById(id) {
+      if (id === 'modal') return classeLista(el(), estado.painel || estado.correio || estado.bloqueio ? '' : 'hidden');
+      if (id === 'modalBox') return estado.painel ? painelEl : (estado.correio || estado.bloqueio ? el() : null);
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === '#modalBox.m-cxg [data-act="trayOpen"][data-k]') {
+        return estado.painel ? Object.keys(estado.restantes).map(seletorTipo) : [];
+      }
+      if (sel.indexOf('.cxc-out') >= 0) {
+        const itens = [];
+        for (let i = 0; i < estado.ultimaLeva; i++) {
+          itens.push(el({ dataset: { act: 'item' }, textContent: 'Calça Sombria Lendário Calça +23 Ataque' }));
+        }
+        return estado.painel ? itens : [];
+      }
+      if (sel === '#toasts .toast') return estado.toasts.map((t) => el({ textContent: t }));
+      if (sel === '.m-post .pst-list .pst-m') {
+        return estado.correio ? Array.from({ length: estado.cartas }, () => el()) : [];
+      }
+      return [];
+    },
+    querySelector(sel) {
+      for (const parte of String(sel).split(',').map((s) => s.trim())) {
+        const achado = procurar(parte);
+        if (achado) return achado;
+      }
+      return null;
+    },
+  };
+
+  const contexto = {
+    window: Object.assign({ __viForcarHost: true, __viAuto: o.auto || { baus: false, off: false, cicloMs: 30000 } }, o.V ? { __VI: o.V } : {}),
+    document: doc,
+    location: { hostname: 'localhost' },
+    localStorage: { length: 0, key: () => null, getItem: () => null, setItem() {} },
+    console: { log() {}, warn() {}, error() {} },
+    Date,
+    Promise,
+    setTimeout: (fn) => setTimeout(fn, 0), // as esperas do auditor não gastam tempo real
+    setInterval: (fn, ms) => { (o.intervalos = o.intervalos || []).push({ fn, ms }); return 0; },
+    clearTimeout,
+  };
+  vm.runInNewContext(fs.readFileSync(CAMINHO, 'utf8'), contexto);
+  return { api: contexto.window.__viAuditor, estado, opcoes: o, janela: contexto.window };
+}
+
+/** resultado no mesmo formato que `cuidarDaConta` monta */
+function resultadoVazio() {
+  return {
+    correio: { cartas: 0, pendentes: 0, pegas: 0, resumo: [], aviso: '' },
+    baus: { abertos: 0, levas: 0, restantes: null, itens: 0, herois: 0, raridades: {}, nomes: [], aviso: '', parou: '' },
+  };
+}
+
+test('abre todos os baús mesmo com offsetParent null (aba em segundo plano)', async () => {
+  const { api, estado } = montarJogo({ baus: { branco: 5, azul: 3 }, vip: true });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.equal(estado.restantes.branco, 0, 'sobrou baú branco');
+  assert.equal(estado.restantes.azul, 0, 'sobrou baú azul');
+  assert.equal(r.baus.abertos, 8, 'contou os baús que o jogo descontou');
+  assert.equal(r.baus.restantes, 0);
+  assert.equal(r.baus.parou, '', 'não pode registrar motivo de parada');
+  assert.ok(estado.cliques.indexOf('openAllVip') >= 0);
 });
 
-test('sem VIP para antes de abrir baús', async () => {
-  const { api, clicks } = setup({ letters: [], vip: false });
-  const r = await api.coletarCorreioEAbrirBaus();
-  assert.match(r.erro, /requer VIP/);
-  assert.equal(clicks.includes('vip'), false);
+test('sem VIP abre um por vez e passa por todos os tipos', async () => {
+  const { api, estado } = montarJogo({ baus: { branco: 2, azul: 1 }, vip: false });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.equal(estado.restantes.branco, 0);
+  assert.equal(estado.restantes.azul, 0);
+  assert.equal(r.baus.abertos, 3);
+  assert.equal(r.baus.restantes, 0);
+  assert.ok(estado.cliques.indexOf('trayOpen') >= 0, 'deveria trocar de tipo de baú');
 });
 
-test('correio indisponível interrompe antes dos baús', async () => {
-  const { api, clicks } = setup({ offline: true });
-  const r = await api.coletarCorreioEAbrirBaus();
-  assert.match(r.erro, /correio indisponível/);
-  assert.deepEqual(clicks, ['postOpen']);
+test('espera o painel montar antes de desistir', async () => {
+  const { api, estado } = montarJogo({ baus: { branco: 4 }, vip: true, atraso: 30 });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.equal(estado.restantes.branco, 0);
+  assert.equal(r.baus.abertos, 4);
 });
 
-test('sem confirmação da carta interrompe sem repetir clique', async () => {
-  const { api, clicks } = setup({ stuck: true });
-  const r = await api.coletarCorreioEAbrirBaus();
-  assert.match(r.erro, /não confirmada/);
-  assert.equal(r.cartasConfirmadas, 0);
-  assert.deepEqual(clicks, ['postOpen', 'postGet']);
+test('painel com baús e sem botão liberado registra o motivo', async () => {
+  const { api, estado } = montarJogo({ baus: { branco: 4 }, semBotao: true });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.equal(estado.restantes.branco, 4, 'nada foi aberto');
+  assert.match(r.baus.parou, /não liberou o botão/);
+  assert.match(r.baus.parou, /4/);
 });
 
-test('sem confirmação VIP informa resultado incerto sem repetir', async () => {
-  const { api, clicks } = setup({ letters: [], stuck: true });
-  const r = await api.coletarCorreioEAbrirBaus();
-  assert.match(r.erro, /baús não confirmada/);
-  assert.equal(r.baus, 'tentativa não confirmada');
-  assert.equal(clicks.filter(x => x === 'vip').length, 1);
+test('contador que não desconta para o laço e diz o porquê', async () => {
+  const { api, estado } = montarJogo({ baus: { branco: 3 }, vip: false, travado: true });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.equal(estado.restantes.branco, 3);
+  assert.match(r.baus.parou, /não descontou/);
 });
 
-test('limite de cartas interrompe operação parcial', async () => {
-  const { api, clicks } = setup({ letters: Array.from({ length: 51 }, (_, i) => String(i)) });
-  const r = await api.coletarCorreioEAbrirBaus();
-  assert.match(r.erro, /limite de 50 cartas/);
-  assert.equal(r.cartasConfirmadas, 50);
-  assert.equal(clicks.includes('baus'), false);
+test('sem baú nenhum não trava e não inventa abertura', async () => {
+  const { api } = montarJogo({ baus: {} });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.equal(r.baus.abertos, 0);
+  assert.equal(r.baus.levas, 0);
+  assert.equal(r.baus.parou, '');
 });
 
-test('concorrência é recusada', async () => {
-  const { api, clicks } = setup();
-  const primeira = api.coletarCorreioEAbrirBaus();
-  const segunda = await api.coletarCorreioEAbrirBaus();
-  assert.match(segunda.erro, /já em andamento/);
-  await primeira;
-  assert.equal(clicks.filter(x => x === 'postOpen').length, 1);
+test('cuidarDaConta pega o correio e abre os baús na mesma passada', async () => {
+  const { api, estado } = montarJogo({ baus: { branco: 2 }, vip: true, cartas: 3 });
+  const r = await api.cuidarDaConta({});
+  assert.equal(r.erro, null);
+  assert.equal(r.correio.pegas, 3, 'pegou as 3 cartas');
+  assert.equal(estado.correio, false, 'fechou o correio antes dos baús');
+  assert.equal(estado.restantes.branco, 0, 'abriu os baús depois do correio');
+  assert.equal(r.baus.abertos, 2);
+  assert.equal(r.fase, 'concluído');
 });
 
-test('baús vazios não acionam VIP', async () => {
-  const { api, clicks } = setup({ letters: [], chestCount: 0 });
-  const r = await api.coletarCorreioEAbrirBaus();
-  assert.equal(r.baus, 'nenhum disponível');
-  assert.equal(clicks.includes('vip'), false);
+test('limite de rede interrompe antes de mexer no correio', async () => {
+  const { api, estado } = montarJogo({ parede: true });
+  const r = await api.cuidarDaConta({});
+  assert.match(r.erro, /limite de rede/i);
+  assert.equal(r.limiteRede, true);
+  assert.deepEqual(estado.cliques.filter((c) => c !== 'closeModal'), [], 'não clica em nada na conta barrada');
+});
+
+test('com window.__VI abre os baús pela API validada (mkCall chest), sem clicar na tela', async () => {
+  const chamadas = [];
+  const servidor = { chests: { branco: 450, azul: 3, dourado: 0, vermelho: 1 } };
+  let sincronizou = false;
+  const V = {
+    ACCT: () => ({ user: { uid: 'u1' } }),
+    S: () => ({ dchests: [{ c: 'cav', slot: 1 }, { c: 'cav', slot: 1 }] }),
+    read: async (colecao, uid) => { assert.equal(colecao, 'state'); assert.equal(uid, 'u1'); return servidor; },
+    mkCall: async (nome, args) => {
+      chamadas.push([nome, args.k, args.n, args.slot]);
+      return { res: Array.from({ length: args.n }, (_, i) => ({ sold: i % 2 === 0, obj: { r: 3 } })) };
+    },
+    mkSync: async () => { sincronizou = true; },
+    renderTop() {}, renderPanel() {},
+  };
+  const { api, estado } = montarJogo({ V });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.deepEqual(estado.cliques, [], 'não pode clicar na tela quando a API existe');
+  // 450 branco em levas de 200 (200+200+50), 3 azul, 1 vermelho, e 2 de masmorra de uma vez
+  assert.deepEqual(chamadas.map((c) => [c[1], c[2]]), [['branco', 200], ['branco', 200], ['branco', 50], ['azul', 3], ['vermelho', 1], ['cav', 2]]);
+  assert.equal(chamadas[5][3], '1');
+  assert.equal(r.baus.abertos, 456);
+  assert.equal(r.baus.restantes, 0);
+  assert.equal(r.baus.parou, '');
+  assert.equal(sincronizou, true);
+});
+
+test('se a API falhar, cai para a tela e ainda abre os baús', async () => {
+  const V = {
+    ACCT: () => ({ user: { uid: 'u1' } }),
+    read: async () => { throw new Error('offline'); },
+    mkCall: async () => { throw new Error('offline'); },
+  };
+  const { api, estado } = montarJogo({ V, baus: { branco: 3 }, vip: true });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.equal(estado.restantes.branco, 0);
+  assert.equal(r.baus.abertos, 3);
+});
+
+
+test('modal de outro assunto aberto por cima ("Inventário cheio", m-pick) é fechado antes de abrir os baús', async () => {
+  const { api, estado } = montarJogo({ baus: { branco: 3 }, vip: true, bloqueio: true });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.ok(estado.cliques.indexOf('closeModal') >= 0, 'fechou o modal que bloqueava');
+  assert.equal(estado.restantes.branco, 0, 'e abriu os baús depois');
+  assert.equal(r.baus.abertos, 3);
+});
+
+test('o __VI que chega tarde (jogo ainda subindo) é esperado: usa a API e não a tela', async () => {
+  const chamadas = [];
+  const V = {
+    ACCT: () => ({ user: { uid: 'u1' } }), S: () => ({ dchests: [] }),
+    read: async () => ({ chests: { branco: 2, azul: 0, dourado: 0, vermelho: 0 } }),
+    mkCall: async (n, a) => { chamadas.push(a.k + ':' + a.n); return { res: Array.from({ length: a.n }, () => ({ sold: false })) }; },
+    mkSync: async () => {}, renderTop() {}, renderPanel() {},
+  };
+  const { api, estado, janela } = montarJogo({});
+  let leituras = 0;
+  Object.defineProperty(janela, '__VI', { get() { leituras += 1; return leituras > 6 ? V : undefined; }, configurable: true });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.deepEqual(chamadas, ['branco:2']);
+  assert.deepEqual(estado.cliques, [], 'não caiu para a tela');
+});
+
+test('sem __VI nenhum: cai na tela e o log diz o motivo', async () => {
+  const { api, estado } = montarJogo({ baus: { branco: 1 }, vip: true });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.equal(estado.restantes.branco, 0);
+  assert.ok(api.estado(20).log.some((l) => /sem API \(__VI ausente/.test(l)), 'o log explica por que usou a tela');
 });

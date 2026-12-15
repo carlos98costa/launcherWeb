@@ -523,10 +523,11 @@
           (item.nome || 'item') +
           (item.refino && !new RegExp('\\+' + item.refino + '\\s*$').test(item.nome || '') ? ' +' + item.refino : ''),
       }),
-      h('span', { class: 'audit-item-slot', text: item.slot || '' }),
+      h('span', { class: 'audit-item-slot', text: item.slotNome || item.slot || '' }),
       detalhe.length ? h('span', { class: 'audit-item-linhas', text: detalhe.join(' · ') }) : null,
       item.equipadoEm ? h('span', { class: 'audit-item-eq', text: 'em ' + item.equipadoEm }) : null,
       item.fonte && item.fonte !== 'tooltip do jogo' ? h('span', { class: 'audit-hero-erro', text: item.fonte }) : null,
+      item.linhasIncompletas ? h('span', { class: 'audit-hero-erro', title: 'Sem as regras do jogo só dá para ler os atributos fixos', text: 'efeitos de habilidade/ídolo não lidos' }) : null,
     );
   }
 
@@ -1128,6 +1129,17 @@
 
   /** abas com trabalho em andamento — é por elas que o "Parar fila" pede para largar */
   const abasTrabalhando = new Set();
+  /** ids das abas que a fila está usando agora (o "Parar fila" fecha todas na hora) */
+  const abasDaFila = new Set();
+  const MSG_PARADA = 'fila parada pelo painel';
+
+  /** corre a espera contra o "Parar fila": ao parar, qualquer await da conta solta na hora */
+  function ouParada(promessa) {
+    const fila = estado.fila;
+    if (!fila || !fila.abortar) return promessa;
+    if (fila.cancelar) return Promise.reject(new Error(MSG_PARADA));
+    return Promise.race([promessa, fila.abortar.then(() => { throw new Error(MSG_PARADA); })]);
+  }
 
   /** audita a conta e fecha a aba dela (o parar do painel) */
   async function pararConta(registro) {
@@ -1244,10 +1256,14 @@
   function linhasDoDiagnostico(conta) {
     const linhas = [];
     linhas.push(`── ${conta.nick || conta.email} (aba ${conta.aba ?? '—'})`);
-    linhas.push(`resultado: ${conta.ok ? 'ok' : 'FALHOU'} em ${fmtDuracao(conta.duracao)}${conta.fase ? ' · parou em: ' + conta.fase : ''}`);
+    // ok + erro = a leitura da conta deu certo, mas a coleta de correio/baús não terminou: não é "falha"
+    const parcial = conta.ok && !!conta.erro;
+    const estadoTxt = conta.ok ? (parcial ? 'ok na leitura · COLETA INCOMPLETA' : 'ok') : 'FALHOU';
+    const faseTxt = conta.fase ? (conta.ok ? ' · última fase: ' : ' · parou em: ') + conta.fase : '';
+    linhas.push(`resultado: ${estadoTxt} em ${fmtDuracao(conta.duracao)}${faseTxt}`);
     if (conta.resultado) linhas.push('encontrado: ' + conta.resultado);
     if (conta.achou) linhas.push('números: ' + JSON.stringify(conta.achou));
-    if (conta.erro) linhas.push('erro: ' + conta.erro);
+    if (conta.erro) linhas.push((parcial ? 'coleta não terminou: ' : 'erro: ') + conta.erro);
     if (conta.log && conta.log.length) {
       linhas.push('logs da aba:');
       linhas.push(...conta.log.map((l) => '  ' + l));
@@ -1264,8 +1280,8 @@
     }
     return h(
       'div',
-      { class: 'audit-hist-conta' + (conta.ok ? '' : ' is-falha') },
-      h('span', { class: 'audit-hist-marca', text: conta.ok ? '✓' : '✕' }),
+      { class: 'audit-hist-conta' + (!conta.ok ? ' is-falha' : conta.erro ? ' is-aviso' : '') },
+      h('span', { class: 'audit-hist-marca', text: !conta.ok ? '✕' : conta.erro ? '⚠' : '✓', title: conta.ok && conta.erro ? 'A conta foi lida, mas a coleta de correio/baús não terminou' : '' }),
       h('b', { class: 'audit-hist-nick', text: conta.nick || conta.email || conta.chave || '(conta)' }),
       h('span', { class: 'audit-hist-tempo', text: fmtDuracao(conta.duracao) }),
       h('span', { class: 'audit-hist-detalhe', text: detalhes.join(' — ') }),
@@ -1376,6 +1392,7 @@
     let visto = null;
     let voltas = 0;
     while (Date.now() - inicio < limiteMs) {
+      if (estado.fila && estado.fila.cancelar) throw new Error(MSG_PARADA);
       voltas += 1;
       const sessao = await sessaoDa(webview);
       visto = sessao && sessao.uid ? sessao : visto;
@@ -1454,6 +1471,7 @@
       webview = pane._webview;
       if (!webview) throw new Error('a aba ' + aba + ' não tem navegador');
       abasTrabalhando.add(webview);
+      abasDaFila.add(Number(aba));
       if (diag) {
         diag.aba = aba;
         captura = capturarConsole(webview, diag);
@@ -1471,7 +1489,7 @@
       await marcarAba(aba, registro);
 
       fase(diag, 'login');
-      const uid = await esperarLogin(webview, registro.uid, precisaNavegar ? 70000 : 30000);
+      const uid = await ouParada(esperarLogin(webview, registro.uid, precisaNavegar ? 70000 : 30000));
       if (!uid) throw new Error('a conta não logou a tempo (aba ' + aba + ')');
       if (registro.uid && uid !== registro.uid) {
         if (exigirUid) throw new Error('UID divergente; operação bloqueada');
@@ -1479,7 +1497,7 @@
       }
 
       fase(diag, 'lendo');
-      const ficha = await trabalho(webview, aba, uid);
+      const ficha = await ouParada(trabalho(webview, aba, uid));
 
       if (deveFechar) {
         fase(diag, 'fechando');
@@ -1489,13 +1507,14 @@
       return ficha;
     } catch (err) {
       // falhou em qualquer fase: leva junto o que o auditor anotou na aba
-      if (diag && webview) {
+      if (diag && webview && !(estado.fila && estado.fila.cancelar)) {
         const linhas = await logDoAuditor(webview);
         for (const linha of linhas) diag.log.push('[auditor] ' + linha);
       }
       throw err;
     } finally {
       if (webview) abasTrabalhando.delete(webview);
+      abasDaFila.delete(Number(aba));
       if (captura) captura.remover();
       if (reservou) liberarReserva(aba);
     }
@@ -1526,6 +1545,7 @@
       else if (c.pendentes === 0 && c.cartas) partes.push('correio já estava pego');
       if (b.abertos) partes.push(`${b.abertos} baú(s) aberto(s)`);
       if (b.restantes != null) partes.push(`restam ${b.restantes} baú(s)`);
+      if (b.itens) partes.push(`${b.itens} prêmio(s)`);
       if (b.herois) partes.push(`${b.herois} herói(s) nos baús`);
       if (b.parou) partes.push('parou: ' + b.parou);
       const contagens = ficha.contagens || null;
@@ -1568,10 +1588,14 @@
         (contagens && contagens.miticos && contagens.miticos.total != null ? ` · ${contagens.miticos.total} mítico(s)` : '') +
         ` · ${itens.length} item(ns) · ${herois.length} herói(s) na ficha`;
     }
+    // a auditoria leu a conta, mas o correio/baús falhou: o motivo tem de aparecer na linha
+    // (antes ele morria aqui e a conta ficava com cara de "tudo certo, nada a pegar")
+    if (ficha && ficha.erroColeta) resultado += ` · correio/baús falhou: ${ficha.erroColeta}`;
 
     return {
       ...base,
       resultado,
+      erroColeta: (ficha && ficha.erroColeta) || undefined,
       achou: {
         supremos: contagens && contagens.supremos ? contagens.supremos.total : null,
         miticos: contagens && contagens.miticos ? contagens.miticos.total : null,
@@ -1730,7 +1754,10 @@
       paralelas,
       acao: comCorreioBaus ? 'correio_baus' : comCupons ? 'cupons' : 'auditar',
       cancelar: false,
+      abortar: null,
+      soltar: null,
     };
+    estado.fila.abortar = new Promise((resolve) => { estado.fila.soltar = resolve; });
     estado.filaResumo = '';
     estado.falhas = [];
     render();
@@ -1786,6 +1813,13 @@
           contasDaCorrida.push(resumirConta(registro, { inicio: inicioConta, fim: Date.now(), ok: true, ficha, diag }));
         } catch (err) {
           const erro = String((err && err.message) || err);
+          if (estado.fila.cancelar && erro === MSG_PARADA) {
+            // parada pelo painel: não é falha da conta, só some da fila
+            estado.fila.ativas -= 1;
+            estado.fila.atual.delete(rotulo);
+            atualizarSelecao();
+            break;
+          }
           // limite de rede não é bem "falhou": a conta não carrega nesta rede (o jogo barra a 5ª)
           const limiteRede = /limite de (rede|contas)|LIMITE DE CONTAS/i.test(erro);
           if (limiteRede) limitesRede += 1; else falhas += 1;
@@ -1816,16 +1850,18 @@
         estado.fila.falhas = falhas;
         estado.fila.limites = limitesRede;
         atualizarSelecao();
-        await espera(800);
+        if (!estado.fila.cancelar) await espera(800);
       }
     };
 
     await Promise.all(Array.from({ length: paralelas }, trabalhador));
 
     const cancelada = !!estado.fila.cancelar;
+    const parciais = contasDaCorrida.filter((c) => c.ok && c.erro).length;
     const resumo =
       `fila: ${auditadas}/${alvos.length} ${comCorreioBaus ? 'com correio e baús concluídos' : comCupons ? 'com cupons rodados' : 'auditada(s)'}` +
       `${falhas ? `, ${falhas} falha(s)` : ''}` +
+      `${parciais ? `, ${parciais} com coleta incompleta` : ''}` +
       `${limitesRede ? `, ${limitesRede} com limite de rede` : ''}` +
       (paralelas > 1 ? ` · ${paralelas} abas ao mesmo tempo` : '') +
       (cancelada ? ' · cancelada' : '');
@@ -2292,22 +2328,32 @@
     }
   });
 
-  el.btnCancelarFila?.addEventListener('click', () => {
-    if (!estado.fila || estado.fila.cancelar) return;
-    estado.fila.cancelar = true;
+  el.btnCancelarFila?.addEventListener('click', async () => {
+    const fila = estado.fila;
+    if (!fila || fila.cancelar) return;
+    fila.cancelar = true;
+    fila.soltar?.(); // solta na hora todo await das contas em andamento
     // pede para a conta que está na tela largar o que estiver fazendo (correio, baús, cupons)
-    let avisou = 0;
     for (const webview of abasTrabalhando) {
       try {
-        void webview.executeJavaScript('window.__viAuditor && (window.__viAuditor.pararColeta = true)');
-        avisou += 1;
+        void webview.executeJavaScript('window.__viAuditor && (window.__viAuditor.pararColeta = true)').catch(() => {});
       } catch (err) {
         console.warn('[auditoria] não consegui avisar a aba para parar:', err && err.message);
       }
     }
-    toast(avisou
-      ? 'Parando: deixo a conta atual terminar o que já começou e não pego mais nenhuma'
-      : 'A fila para depois desta conta');
+    const grade = window.__viGrade;
+    const abas = [...abasDaFila];
+    toast(abas.length ? `Parando e fechando ${abas.length} aba(s)…` : 'Parando a fila…');
+    atualizarSelecao();
+    // fecha as janelas que a fila abriu/usava, sem esperar as contas terminarem
+    for (const aba of abas) {
+      try {
+        await grade?.fecharAba(aba);
+        await liberarAba(aba);
+      } catch (err) {
+        console.warn('[auditoria] não consegui fechar a aba', aba, err && err.message);
+      }
+    }
     atualizarSelecao();
   });
 

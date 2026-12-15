@@ -70,6 +70,7 @@ function prepararExecucao(bruta) {
     ok: !!conta.ok,
     fase: limparTexto(conta.fase, 40),
     erro: conta.erro ? limparTexto(conta.erro, 400) : null,
+    erroColeta: conta.erroColeta ? limparTexto(conta.erroColeta, 300) : null,
     limiteRede: conta.limiteRede === true,
     resultado: limparTexto(conta.resultado, 300),
     achou: conta.achou && typeof conta.achou === 'object' ? conta.achou : null,
