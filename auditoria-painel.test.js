@@ -537,8 +537,13 @@ async function principal() {
             const acharEmail = /const ALVO = "([^"]*)"/.exec(c);
             if (acharEmail) window.__loginPorAba[chaveAba] = acharEmail[1].toLowerCase();   // script de login do jogo
             // o auditor real responde a sessão com um objeto {uid, token}
-            if (c.includes('__viAuditor.sessao')) return login ? { uid: window.__uidPorEmail[login] || '', token: true, quantosSaves: 1 } : null;
-            if (c.includes('ACCT().user.uid')) return { uid: window.__uidPorEmail[login] || '' };
+            // conta barrada pela rede: o jogo mostra a parede e NÃO loga (nem tem save)
+            const limitada = (window.__limitadas || []).includes(login);
+            if (c.includes('__viAuditor.limiteDeRede')) {
+              return limitada ? 'limite de rede: LIMITE DE CONTAS NESTA REDE — Esta rede já tem 4 contas do VALOR IDLE.' : '';
+            }
+            if (c.includes('__viAuditor.sessao')) return limitada ? null : (login ? { uid: window.__uidPorEmail[login] || '', token: true, quantosSaves: 1 } : null);
+            if (c.includes('ACCT().user.uid')) return limitada ? { uid: '' } : { uid: window.__uidPorEmail[login] || '' };
             if (c.includes('resgatarCuponsAgora')) {
               // a lista sai do próprio código que o painel mandou
               const lista = JSON.parse(c.slice(c.indexOf('['), c.lastIndexOf(']') + 1));
@@ -588,6 +593,7 @@ async function principal() {
               return retorno;
             }
             if (c.includes('auditarAgora')) {
+              if (limitada) return { erro: 'limite de rede: LIMITE DE CONTAS NESTA REDE — Esta rede já tem 4 contas do VALOR IDLE.', limiteRede: true, status: 'limite de rede' };
               if (login.includes('vindadaaba') && window.__falharDeProposito) return { erro: 'leitura do save falhou: teste de falha proposital' };
               window.__emAndamento += 1;                                   // mede quantas abas leem ao mesmo tempo
               window.__maxParalelo = Math.max(window.__maxParalelo, window.__emAndamento);
@@ -911,6 +917,40 @@ async function principal() {
   const depoisDaAuditoria = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros.find((r) => /manualdacasa/i.test(r.email || ''));
   checar('a auditoria guardou uid, heróis e contagens da conta nova', !!depoisDaAuditoria && !!depoisDaAuditoria.uid && (depoisDaAuditoria.herois || []).some((h) => h.nome === 'Zephyr') && depoisDaAuditoria.contagens.supremos.total === 2, JSON.stringify(depoisDaAuditoria && [depoisDaAuditoria.uid, (depoisDaAuditoria.herois || []).length, depoisDaAuditoria.contagens]));
   checar('a senha digitada na mão sobreviveu à auditoria', !!depoisDaAuditoria && depoisDaAuditoria.pw === 'senhaTrocada', String(depoisDaAuditoria && depoisDaAuditoria.pw));
+
+  // ── conta barrada pela rede ("LIMITE DE CONTAS NESTA REDE") ──
+  await filtrarPor('todos');
+  await rodar("document.getElementById('btnAuditNova').click()");
+  await rodar("(() => { document.getElementById('novaContaEmail').value = 'limitada@buslink24.com'; document.getElementById('novaContaSenha').value = 'senhaDaRede'; const c = document.getElementById('novaContaAuditar'); c.checked = true; c.dispatchEvent(new Event('change')); return true; })()");
+  await rodar("document.getElementById('novaContaForm').requestSubmit(document.querySelector('#novaContaForm button[value=salvar]'))");
+  await rodar('new Promise(r => setTimeout(r, 500))');
+  // o jogo de mentira: esta é a 5ª conta da rede, então mostra a parede e não deixa entrar
+  await rodar("window.__limitadas = ['limitada@buslink24.com']");
+  await rodar("(() => { const s = document.getElementById('auditSearch'); s.value = ''; s.dispatchEvent(new Event('input')); return true; })()");
+  await rodar("document.getElementById('btnAuditLimparSel').click()");
+  const marcouLimitada = await rodar("(() => { const l = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /limitada@/i.test(r.textContent)); if (!l) return false; const c = l.querySelector('.audit-sel'); c.checked = true; c.dispatchEvent(new Event('change')); return true; })()");
+  checar('a conta barrada pela rede pode ser selecionada', marcouLimitada === true, String(marcouLimitada));
+
+  const comecouEm = Date.now();
+  await rodar("document.getElementById('btnAuditAuditar').click()");
+  const statusLimitada = await esperarFila();
+  const levouMs = Date.now() - comecouEm;
+  checar('o painel conta o limite de rede separado das falhas', /0\/1 auditada\(s\), 1 com limite de rede/.test(statusLimitada), statusLimitada);
+  checar('não espera o tempo todo do login quando a rede barra a conta', levouMs < 20000, levouMs + ' ms');
+
+  await rodar('new Promise(r => setTimeout(r, 1500))');
+  const linhaLimitada = await rodar("(() => { const l = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /limitada@/i.test(r.textContent)); return l ? l.textContent.replace(/\\s+/g, ' ').slice(0, 160) : 'sem linha'; })()");
+  checar('a linha mostra o veredito Limite de rede', /Limite de rede/.test(linhaLimitada), linhaLimitada);
+  const gravadaLimitada = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros.find((r) => /limitada@/i.test(r.email || ''));
+  checar('o motivo fica guardado na conta (limiteRede)', !!gravadaLimitada && gravadaLimitada.limiteRede === true && /limite de rede/i.test(gravadaLimitada.erro || ''), JSON.stringify(gravadaLimitada && [gravadaLimitada.limiteRede, (gravadaLimitada.erro || '').slice(0, 70)]));
+
+  const soLimite = await rodar("(() => { const s = document.getElementById('auditStatus'); s.value = 'limite'; s.dispatchEvent(new Event('change')); return new Promise((r) => setTimeout(() => r([...document.querySelectorAll('#auditRows tr.audit-row')].map((l) => (l.textContent.match(/[^\\s]+@[^\\s]+/) || [''])[0])), 150)); })()");
+  checar('o filtro \"Limite de rede\" mostra só as contas barradas', Array.isArray(soLimite) && soLimite.length === 1 && /limitada@/i.test(soLimite[0] || ''), JSON.stringify(soLimite));
+  await rodar("(() => { const s = document.getElementById('auditStatus'); s.value = 'todas'; s.dispatchEvent(new Event('change')); return true; })()");
+
+  const corridaLimitada = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-historico.json'), 'utf8')).execucoes.find((e) => (e.contas || []).some((c) => c.limiteRede));
+  checar('o histórico guarda o limite de rede por conta', !!corridaLimitada && /limite de rede/i.test(((corridaLimitada.contas || []).find((c) => c.limiteRede) || {}).erro || ''), JSON.stringify(corridaLimitada && corridaLimitada.observacoes));
+  await rodar("window.__limitadas = []");
 
   const errosPainel = await rodar("(() => { const t = document.getElementById('auditToast'); return t ? t.textContent : ''; })()");
   if (errosPainel && /Não consegui|Falha/.test(errosPainel)) checar('nenhum erro de painel', false, errosPainel);

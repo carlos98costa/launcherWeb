@@ -80,6 +80,8 @@
    * foi resgatado com sucesso nesta conta e devolve o mapa completo para guardar.
    */
   async function resgatarCupons(lista, jaFeitos, jaAberto) {
+    var travadaRede = limiteDeRede();
+    if (travadaRede) return { cupons: {}, tentados: 0, novos: 0, aviso: travadaRede, limiteRede: true };
     var feitos = Object.assign({}, jaFeitos || {}), tentados = 0, novos = 0, i, code, aviso, r;
     if (!jaAberto) await abrirCorreio();
     for (i = 0; i < lista.length; i++) {
@@ -1136,8 +1138,32 @@
     var b = document.querySelector('.modal-box [data-act="closeModal"]');
     if (b) { try { b.click(); } catch (e) {} }
   }
+  /**
+   * O jogo recusa a conta nesta rede: a parede "LIMITE DE CONTAS NESTA REDE" (a rede já
+   * tem 4 contas) e, junto dela, o enganoso "Não deu para carregar seu progresso agora".
+   * Quando isso aparece a conta não carrega: nem save, nem correio, nem baús.
+   * Devolve o motivo (com o prefixo "limite de rede") ou '' quando está tudo normal.
+   */
+  function limiteDeRede() {
+    var texto = textoDaTela();
+    if (!/LIMITE DE CONTAS/i.test(texto)) return '';
+    var titulo = /LIMITE DE CONTAS[^\n]*/i.exec(texto);
+    var motivo = /Esta rede j[áa] tem[^.]*\./i.exec(texto);
+    var travou = /N[ãa]o deu para carregar seu progresso/i.test(texto);
+    return ('limite de rede: ' + (titulo ? titulo[0].trim() : 'LIMITE DE CONTAS NESTA REDE') +
+      (motivo ? ' — ' + motivo[0].trim() : '') +
+      (travou ? ' (o jogo respondeu "Não deu para carregar seu progresso agora")' : '')).slice(0, 300);
+  }
+  /** texto visível da tela (innerText quando existe; textContent serve para o teste) */
+  function textoDaTela() {
+    var b = document.body;
+    if (!b) return '';
+    return String(b.innerText || b.textContent || '');
+  }
   /** o painel manda parar: o auditor larga o que estiver fazendo (é o "■ Parar fila") */
-  function pararPedido() { return !!(window.__viAuditor && window.__viAuditor.pararColeta); }
+  var pararColeta = false;                      // o painel liga isto pela ponte pública
+  function pararPedido() { return !!(pararColeta || (window.__viAuditor && window.__viAuditor.pararColeta)); }
+  function limparParada() { pararColeta = false; if (window.__viAuditor) window.__viAuditor.pararColeta = false; }
   function checarParada() { if (pararPedido()) throw new Error('parado a pedido do painel'); }
   async function esperarQue(fn, tentativas, espera, mensagem) {
     var i, v;
@@ -1391,8 +1417,10 @@
     };
     if (coletaDomAtiva) return { erro: 'coleta já em andamento', fase: 'início' };
     coletaDomAtiva = true;
-    window.__viAuditor.pararColeta = false;      // cada rodada começa limpa
+    limparParada();                              // cada rodada começa limpa
     try {
+      var travadaLimite = limiteDeRede();
+      if (travadaLimite) { r.limiteRede = true; r.fase = 'limite de rede'; throw new Error(travadaLimite); }
       r.fase = 'correio';
       await coletarCorreio(r);
       r.fase = 'baús';
@@ -1430,6 +1458,8 @@
     abrirBaus: abrirBaus,
     /** o painel liga isto para o auditor largar o que está fazendo (botão "Parar fila") */
     pararColeta: false,
+    /** motivo do bloqueio de rede ("LIMITE DE CONTAS NESTA REDE") ou '' quando está normal */
+    limiteDeRede: limiteDeRede,
     versao: 2,
     /** estado(quantas) devolve as últimas linhas do log do auditor (padrão 10) */
     estado: function (quantas) {
@@ -1466,7 +1496,9 @@
      * (o jogo não expõe nenhuma) nem da interface estar aberta.
      */
     auditarAgora: async function (uidPedido) {
-      window.__viAuditor.pararColeta = false;    // um "parar" antigo não pode abortar esta leitura
+      limparParada();                            // um "parar" antigo não pode abortar esta leitura
+      var travada = limiteDeRede();
+      if (travada) return { erro: travada, limiteRede: true, status: 'limite de rede' };
       var sessao = sessaoDaAba();
       if (!sessao) return { erro: 'sem save nesta aba (conta não está logada aqui)' };
       var ficha = null;
@@ -1515,6 +1547,8 @@
      * resgatados nesta conta. Aceita lista (texto/array) ou { cupons, jaFeitos }.
      */
     resgatarCuponsAgora: async function (entrada) {
+      var travadaAqui = limiteDeRede();
+      if (travadaAqui) return { erro: travadaAqui, limiteRede: true };
       var sessao = sessaoDaAba();
       if (!sessao) return { erro: 'sem save nesta aba (conta não está logada aqui)' };
       var lista = entrada, jaFeitos = {};

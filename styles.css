@@ -1602,6 +1602,13 @@ body[data-view="audit"] #grid {
   background: rgba(217, 74, 87, 0.1);
 }
 
+/* a rede já tem 4 contas: a conta existe, mas o jogo não deixa carregar por aqui */
+.audit-badge.is-limite {
+  color: #d9a34a;
+  border-color: rgba(217, 163, 74, 0.45);
+  background: rgba(217, 163, 74, 0.12);
+}
+
 .audit-cell-acoes {
   text-align: right;
   white-space: nowrap;

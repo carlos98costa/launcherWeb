@@ -78,6 +78,24 @@ não pegaram tudo, e **🎟 Resgatar cupons** roda a lista nelas — pulando o q
 então um cupom novo só é tentado onde ele realmente falta. A lista fica no `config.json`
 (`cupons`), editável pelo botão **🎟 lista (N)**.
 
+### Conta barrada pela rede (limite de contas)
+
+O Valor Idle só deixa **4 contas por rede** — a 5ª não carrega e o jogo mostra
+**“LIMITE DE CONTAS NESTA REDE”** ("Esta rede já tem 4 contas do VALOR IDLE…"), junto do
+enganoso *"Não deu para carregar seu progresso agora. Confira a internet e toque em Entrar
+de novo."* O launcher reconhece esse aviso (lê o texto da própria tela, então funciona mesmo
+antes de o auditor carregar) e **para na hora**, em vez de esperar o login inteiro:
+
+- a tentativa termina na fase `limite de rede`, com o motivo guardado na conta (`limiteRede: true`);
+- na lista o veredito fica **Limite de rede** (âmbar, separado de "Falhou") — tem filtro
+  próprio em *veredito* e um cartão no topo quando existe alguma;
+- o resumo da fila diz `… 2 com limite de rede` e o **Histórico** marca a conta com esse motivo;
+- contas que já tinham sido barradas em rodadas antigas (com "BLOQUEADA: Esta rede já tem 4
+  contas…" no motivo) aparecem assim automaticamente.
+
+Só o aviso **explícito** conta como limite de rede: uma mensagem solta de "não deu para
+carregar seu progresso" continua sendo falha comum, para não mascarar um problema de internet.
+
 ### Adicionar conta na mão
 
 **+ Conta** pede apenas o e-mail (o login do jogo) e a senha. O resto — nick, uid, heróis,

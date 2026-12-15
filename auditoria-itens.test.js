@@ -115,8 +115,8 @@ const trecho = fonte.slice(fonte.indexOf('  var CUPONS ='), fonte.indexOf('  /* 
 const ns = {};
 const RN = ['Comum', 'Incomum', 'Raro', 'Épico', 'Lendário', 'Mítico', 'Supremo'];
 const P = () => {};
-const carregar = new Function('document', 'PointerEvent', 'RN', 'P', trecho + '\n  return { extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat, resgatarCupons, classificarCupom, classificarResgate, normalizarCupom, sessaoDaAba, auditarDoSave, lerSaves, potencialDoHeroi, toastsLidos, limparToasts, caixaVisivel, cuidarDaConta, botaoDeBau, bausRestantes };');
-const { extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat, resgatarCupons, classificarCupom, classificarResgate, normalizarCupom, sessaoDaAba, auditarDoSave, lerSaves, potencialDoHeroi, toastsLidos, limparToasts, caixaVisivel, cuidarDaConta, botaoDeBau, bausRestantes } = carregar(documento, global.PointerEvent, RN, P);
+const carregar = new Function('document', 'PointerEvent', 'RN', 'P', trecho + '\n  return { extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat, resgatarCupons, classificarCupom, classificarResgate, normalizarCupom, sessaoDaAba, auditarDoSave, lerSaves, potencialDoHeroi, toastsLidos, limparToasts, caixaVisivel, cuidarDaConta, botaoDeBau, bausRestantes, limiteDeRede };');
+const { extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat, resgatarCupons, classificarCupom, classificarResgate, normalizarCupom, sessaoDaAba, auditarDoSave, lerSaves, potencialDoHeroi, toastsLidos, limparToasts, caixaVisivel, cuidarDaConta, botaoDeBau, bausRestantes, limiteDeRede } = carregar(documento, global.PointerEvent, RN, P);
 
 // ---- o "jogo" responde ao data-tip ---------------------------------------
 const SONDAS = [];
@@ -383,3 +383,35 @@ global.localStorage = { length: 0, key: () => null, getItem: () => null, setItem
 assert.strictEqual(sessaoDaAba(), null, 'sem save não existe sessão');
 assert.strictEqual(auditarDoSave(), null, 'sem save não existe ficha');
 console.log('OK: auditoria lida do save do jogo (heróis, 6 atributos, potencial, itens, contagens) sem depender de window.__VI');
+
+// ---- a parede "LIMITE DE CONTAS NESTA REDE" --------------------------------
+// a 5ª conta da mesma rede não carrega: o jogo mostra o aviso (e o enganoso
+// "Não deu para carregar seu progresso agora"), sem save nem nada na tela.
+(async () => {
+  const aviso = documento.createElement('div');
+  aviso.textContent = 'BEM-VINDO DE VOLTA raio_fenix raio.fenix.emtuqmgr@buslink24.com ' +
+    'Não deu para carregar seu progresso agora. Confira a internet e toque em Entrar de novo. JOGAR ' +
+    'Não é você? Trocar de conta LIMITE DE CONTAS NESTA REDE ' +
+    'Esta rede já tem 4 contas do VALOR IDLE. Para evitar contas múltiplas (e trocas de itens entre elas), ' +
+    'esta conta não carrega nesta rede.';
+  documento.body.appendChild(aviso);
+
+  const travada = limiteDeRede();
+  console.log('parede de rede:', travada);
+  assert.ok(/^limite de rede: LIMITE DE CONTAS NESTA REDE/.test(travada), 'reconhece o aviso do jogo: ' + travada);
+  assert.ok(/já tem 4 contas/.test(travada), 'guarda o motivo que o jogo escreveu');
+  assert.ok(/Não deu para carregar seu progresso/.test(travada), 'guarda também a resposta confusa do login');
+
+  // a coleta nem tenta mexer na conta travada
+  const coleta = await cuidarDaConta({ cupons: ['BETA3K'] });
+  assert.strictEqual(coleta.limiteRede, true, 'marca que foi limite de rede');
+  assert.strictEqual(coleta.fase, 'limite de rede');
+  assert.ok(/limite de rede/.test(coleta.erro || ''), 'o motivo sai no erro: ' + coleta.erro);
+  assert.strictEqual(coleta.correio.pegas, 0, 'não mexe no correio');
+  assert.strictEqual(coleta.baus.abertos, 0, 'não mexe nos baús');
+
+  // sem a parede, o caminho normal continua valendo
+  aviso.textContent = 'HERÓIS INVENTÁRIO BAÚS MASMORRAS FORJA PVP MERCADO LOJA';
+  assert.strictEqual(limiteDeRede(), '', 'tela normal não é limite de rede');
+  console.log('OK: bloqueio \"LIMITE DE CONTAS NESTA REDE\" reconhecido (nem tenta usar a conta)');
+})();

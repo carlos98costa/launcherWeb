@@ -91,7 +91,7 @@
     carregando: false,
   };
 
-  const CATEGORIAS = { boa: 'Boa', ruim: 'Ruim', parcial: 'Parcial', pendente: 'Sem veredito', falha: 'Falhou' };
+  const CATEGORIAS = { boa: 'Boa', ruim: 'Ruim', parcial: 'Parcial', pendente: 'Sem veredito', limite: 'Limite de rede', falha: 'Falhou' };
   const RARIDADE = { 5: 'Mítico', 6: 'Supremo' };
 
   /* ------------------------------ DOM ------------------------------ */
@@ -220,6 +220,8 @@
     let categoria = 'pendente';
     if (supremos.total > 0) categoria = 'boa';
     else if (temContagem) categoria = parcial ? 'parcial' : 'ruim';
+    // a rede já tem 4 contas do Valor Idle: a conta não carrega (é diferente de falhar de verdade)
+    else if (/limite de (rede|contas)|LIMITE DE CONTAS|j[áa] tem 4 contas/i.test(erro + ' ' + statusTexto)) categoria = 'limite';
     else if (/bloquead|n[ãa]o logou|n[ãa]o confirmada|falhou|erro/i.test(erro + ' ' + statusTexto)) categoria = 'falha';
 
     const correio = bruto.correio && typeof bruto.correio === 'object' ? bruto.correio : null;
@@ -234,6 +236,7 @@
       pw: String(bruto.pw || ''),
       nick: String(bruto.nick || ''),
       categoria,
+      limiteRede: categoria === 'limite' || bruto.limiteRede === true,
       statusTexto,
       erro,
       erroPerfil: String(bruto.erroPerfil || ''),
@@ -344,6 +347,7 @@
     const ruins = lista.filter((registro) => registro.categoria === 'ruim').length;
     const pendentes = lista.filter((registro) => registro.categoria === 'pendente').length;
     const falhas = lista.filter((registro) => registro.categoria === 'falha').length;
+    const limites = lista.filter((registro) => registro.categoria === 'limite').length;
     const comDados = boas + ruins;
 
     return {
@@ -352,6 +356,7 @@
       ruins,
       pendentes,
       falhas,
+      limites,
       comDados,
       taxa: comDados ? (boas / comDados) * 100 : 0,
       miticos: soma('miticos'),
@@ -387,6 +392,9 @@
       cartoes.push(
         cartaoConta('sem veredito', fmtNum(dados.pendentes + dados.falhas), `${fmtNum(dados.pendentes)} em aberto · ${fmtNum(dados.falhas)} falhou`, 'muted'),
       );
+    }
+    if (dados.limites) {
+      cartoes.push(cartaoConta('limite de rede', fmtNum(dados.limites), 'a rede já tem 4 contas', 'muted'));
     }
 
     el.stats.replaceChildren(...cartoes);
@@ -851,6 +859,7 @@
           (estado.fila.paralelas > 1 ? ` (${estado.fila.ativas} em paralelo)` : '') +
           `: ${[...estado.fila.atual].join(', ')}` +
           (estado.fila.falhas ? ` · ${estado.fila.falhas} falha(s)` : '') +
+          (estado.fila.limites ? ` · ${estado.fila.limites} com limite de rede` : '') +
           (estado.fila.cancelar ? ` · parando${estado.fila.ativas ? ` (${estado.fila.ativas} conta(s) terminando)` : ''}…` : '')
         : estado.filaResumo || '';
       el.filaStatus.dataset.ativo = estado.fila ? '1' : '0';
@@ -1307,6 +1316,28 @@
     '(function () { var V = window.__VI; if (!V || !V.ACCT || !V.ACCT().user) return null; return { uid: V.ACCT().user.uid }; })()',
   ];
 
+  /**
+   * A parede do jogo quando a rede já tem 4 contas: "LIMITE DE CONTAS NESTA REDE" (com o
+   * enganoso "Não deu para carregar seu progresso agora" junto). O auditor lê melhor,
+   * mas isto funciona mesmo antes dele carregar.
+   */
+  const SONDA_LIMITE = `(() => {
+    if (window.__viAuditor && window.__viAuditor.limiteDeRede) return window.__viAuditor.limiteDeRede();
+    const texto = document.body ? String(document.body.innerText || document.body.textContent || '') : '';
+    if (!/LIMITE DE CONTAS/i.test(texto)) return '';
+    const titulo = /LIMITE DE CONTAS[^\n]*/i.exec(texto);
+    return 'limite de rede: ' + (titulo ? titulo[0].trim() : 'LIMITE DE CONTAS NESTA REDE');
+  })()`;
+
+  /** motivo do bloqueio de rede na aba, ou '' quando está tudo normal */
+  async function limiteNaAba(webview) {
+    try {
+      return (await webview.executeJavaScript(SONDA_LIMITE, true)) || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   async function sessaoDa(webview) {
     for (const sonda of SONDAS_SESSAO) {
       try {
@@ -1320,10 +1351,17 @@
   async function esperarLogin(webview, uidEsperado, limiteMs) {
     const inicio = Date.now();
     let visto = null;
+    let voltas = 0;
     while (Date.now() - inicio < limiteMs) {
+      voltas += 1;
       const sessao = await sessaoDa(webview);
       visto = sessao && sessao.uid ? sessao : visto;
       if (visto && (!uidEsperado || visto.uid === uidEsperado)) return visto.uid;
+      // não logou e a tela é a parede "LIMITE DE CONTAS NESTA REDE": nem espera o tempo todo
+      if (!visto && voltas % 2 === 1) {
+        const travada = await limiteNaAba(webview);
+        if (travada) throw new Error(travada);
+      }
       await espera(1200);
     }
     // logou com outra conta da esperada: devolve o que existe para o chamador decidir
@@ -1441,7 +1479,7 @@
   }
 
   /** o que contar no histórico sobre uma conta */
-  function resumirConta(registro, { inicio, fim, ok, ficha, erro, diag }) {
+  function resumirConta(registro, { inicio, fim, ok, ficha, erro, diag, limiteRede }) {
     const base = {
       chave: registro.chave,
       nick: registro.nick,
@@ -1453,6 +1491,7 @@
       aba: (diag && diag.aba) != null ? diag.aba : null,
       fase: (diag && diag.fase) || '',
       log: (diag && diag.log) || [],
+      limiteRede: Boolean(limiteRede),
     };
     if (!ok) return { ...base, erro: erro || 'não deu para auditar' };
 
@@ -1696,6 +1735,7 @@
 
     let auditadas = 0;
     let falhas = 0;
+    let limitesRede = 0;
 
     const trabalhador = async () => {
       while (pendentes.length && !estado.fila.cancelar) {
@@ -1720,11 +1760,27 @@
           estado.selecionados.delete(registro.chave);
           contasDaCorrida.push(resumirConta(registro, { inicio: inicioConta, fim: Date.now(), ok: true, ficha, diag }));
         } catch (err) {
-          falhas += 1;
           const erro = String((err && err.message) || err);
-          estado.falhas.push({ chave: registro.chave, nick: rotulo, fase: diag.fase || '', erro });
+          // limite de rede não é bem "falhou": a conta não carrega nesta rede (o jogo barra a 5ª)
+          const limiteRede = /limite de (rede|contas)|LIMITE DE CONTAS/i.test(erro);
+          if (limiteRede) limitesRede += 1; else falhas += 1;
+          estado.falhas.push({ chave: registro.chave, nick: rotulo, fase: diag.fase || '', erro, limiteRede });
           if (estado.falhas.length > 60) estado.falhas.shift();
-          contasDaCorrida.push(resumirConta(registro, { inicio: inicioConta, fim: Date.now(), ok: false, erro, diag }));
+          // o motivo fica guardado no registro: a linha mostra "Limite de rede" sem precisar da aba
+          try {
+            await window.launcher.viMerge([{
+              uid: registro.uid,
+              email: registro.email,
+              nick: registro.nick,
+              erro,
+              limiteRede,
+              erroEm: Date.now(),
+              atualizadoEm: Number(registro.atualizadoEm) || Date.now(),
+            }]);
+          } catch (e2) {
+            console.warn('[auditoria] não consegui guardar o motivo da falha:', e2 && e2.message);
+          }
+          contasDaCorrida.push(resumirConta(registro, { inicio: inicioConta, fim: Date.now(), ok: false, erro, diag, limiteRede }));
           console.warn('[auditoria] falha ao auditar', rotulo, erro);
         }
         await salvarCorrida({ ok: auditadas, falhas });
@@ -1733,6 +1789,7 @@
         estado.fila.atual.delete(rotulo);
         estado.fila.feitas = auditadas;
         estado.fila.falhas = falhas;
+        estado.fila.limites = limitesRede;
         atualizarSelecao();
         await espera(800);
       }
@@ -1744,6 +1801,7 @@
     const resumo =
       `fila: ${auditadas}/${alvos.length} ${comCorreioBaus ? 'com correio e baús concluídos' : comCupons ? 'com cupons rodados' : 'auditada(s)'}` +
       `${falhas ? `, ${falhas} falha(s)` : ''}` +
+      `${limitesRede ? `, ${limitesRede} com limite de rede` : ''}` +
       (paralelas > 1 ? ` · ${paralelas} abas ao mesmo tempo` : '') +
       (cancelada ? ' · cancelada' : '');
     await salvarCorrida({ fim: Date.now(), ok: auditadas, falhas, cancelada, observacoes: resumo });
