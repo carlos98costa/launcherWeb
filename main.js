@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { registrarIpcAuditoria } = require('./auditoria-ipc.js');
+const { criarStore } = require('./auditoria-store.js');
 const { criarExtensoes } = require('./extensoes.js');
 
 const CONFIG_PATH = path.join(app.getPath('userData'), 'config.json');
@@ -322,6 +323,14 @@ ipcMain.handle('config:set', (_e, partial) => {
 });
 
 const extensoes = criarExtensoes({ lerConfig: loadConfig });
+
+/* LAUNCHER_DEBUG=1 npm start  → mostra onde ficam config.json e a auditoria */
+if (process.env.LAUNCHER_DEBUG) {
+  const store = criarStore(app.getPath('userData'));
+  console.log('[launcher] userData:', app.getPath('userData'));
+  console.log('[launcher] config:', CONFIG_PATH);
+  console.log('[launcher] auditoria:', store.arquivo);
+}
 
 ipcMain.handle('extensions:getJustPokedex', () => {
   const bundle = extensoes.bundle();
