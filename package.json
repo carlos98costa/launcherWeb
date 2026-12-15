@@ -24,6 +24,9 @@
   "build": {
     "appId": "com.sampletools.launcher",
     "productName": "SampleTools",
+    "toolsets": {
+      "nsis": "1.2.1"
+    },
     "directories": {
       "output": "dist"
     },
