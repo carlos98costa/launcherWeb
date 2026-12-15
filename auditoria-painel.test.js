@@ -549,6 +549,12 @@ async function principal() {
               return { uid: window.__uidPorEmail[login] || '', email: login, cupons: cupons, cuponsEm: Date.now(), atualizadoEm: Date.now(), tentadosAgora: 3, cuponsNovos: 3 };
             }
             if (c.includes('__viAuditor.estado')) return { log: ['save lido: 42 herói(s)', 'cupom BETA3K: invalido (Código inválido.)'] };
+            // o painel pede para a aba largar o que está fazendo (botão "Parar fila")
+            if (c.includes('pararColeta = true')) {
+              window.__paradasRecebidas = (window.__paradasRecebidas || 0) + 1;
+              window.__parou = true;
+              return true;
+            }
             if (c.includes('cuidarDaConta')) {
               // o auditor real mexe na tela; aqui ele conta o que teria feito
               window.__coletas = (window.__coletas || []).concat([login]);
@@ -573,7 +579,12 @@ async function principal() {
                 retorno.cuponsEm = Date.now();
                 retorno.cuponsNovos = opcoes.cupons.length;
               }
-              await new Promise((r) => setTimeout(r, 500));
+              // a coleta demora (o jogo responde devagar): __demora controla isso no teste
+              const passos = Math.max(1, Math.ceil((window.__demora || 500) / 200));
+              for (let i = 0; i < passos; i++) {
+                await new Promise((r) => setTimeout(r, 200));
+                if (window.__parou) { retorno.parou = 'pedido do painel'; retorno.fase = 'parado'; break; }
+              }
               return retorno;
             }
             if (c.includes('auditarAgora')) {
@@ -799,6 +810,42 @@ async function principal() {
   checar('o histórico conta o que a coleta rendeu', !!historicoColeta && String((historicoColeta.contas[0] || {}).resultado || '').indexOf('14/14 carta(s)') >= 0, JSON.stringify((historicoColeta.contas[0] || {}).resultado));
   const botaoCsv = await rodar("(() => { const b = document.getElementById('btnAuditExportCsv'); return b ? 'tem' : 'sem'; })()");
   checar('o botão de CSV continua no painel', botaoCsv === 'tem', botaoCsv);
+
+  // ── parar a fila: o pedido chega na aba em uso e a fila não pega mais ninguém ──
+  await rodar("document.getElementById('auditParalelas').value = '1'");
+  await rodar("window.__paradasRecebidas = 0; window.__parou = false; window.__demora = 3000; window.__coletas = []");
+  await rodar("document.getElementById('auditComCorreio').checked = true");
+  await filtrarPor('todos');
+  await rodar("document.getElementById('btnAuditLimparSel').click()");
+  const marcouParada = await rodar("(() => { ['MarinaSilva', 'ThiagoSantos503', 'JoseRibeiro495'].forEach((nick) => { const l = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => new RegExp(nick).test(r.textContent)); if (l) { const c = l.querySelector('.audit-sel'); c.checked = true; c.dispatchEvent(new Event('change')); } }); return true; })()");
+  checar('consegui marcar as contas do teste de parada', marcouParada === true, String(marcouParada));
+  const marcadasParaParar = await rodar("document.querySelectorAll('#auditRows tr.audit-row .audit-sel:checked').length");
+  checar('três contas marcadas para o teste de parada', marcadasParaParar === 3, String(marcadasParaParar));
+
+  await rodar("document.getElementById('btnAuditAuditar').click()");
+  await rodar('new Promise(r => setTimeout(r, 1200))');   // a primeira conta já está na coleta (demora 3 s)
+  const botaoParar = await rodar("(() => { const b = document.getElementById('btnAuditCancelarFila'); return b && !b.hidden ? b.textContent.trim() : 'escondido'; })()");
+  checar('o botão de parar aparece durante a fila', botaoParar === '■ Parar fila', botaoParar);
+
+  await rodar("document.getElementById('btnAuditCancelarFila').click()");
+  const statusParando = await rodar("document.getElementById('auditFilaStatus').textContent");
+  checar('o painel avisa que está parando', /parando/.test(statusParando), statusParando);
+  const botaoDesabilitado = await rodar("document.getElementById('btnAuditCancelarFila').disabled");
+  checar('o botão de parar se desabilita ao ser usado', botaoDesabilitado === true, String(botaoDesabilitado));
+  const paradasRecebidas = await rodar("window.__paradasRecebidas");
+  checar('a aba em uso recebe o pedido de parada', paradasRecebidas > 0, String(paradasRecebidas));
+
+  const statusCancelado = await esperarFila();
+  checar('a fila termina marcada como cancelada', /cancelada/.test(statusCancelado), statusCancelado);
+  const coletasDaParada = JSON.parse(await rodar("JSON.stringify(window.__coletas)"));
+  checar('a fila cancelada não auditou as outras contas', coletasDaParada.length <= 1, JSON.stringify(coletasDaParada));
+  const botaoVoltou = await rodar("(() => { const b = document.getElementById('btnAuditCancelarFila'); return b.textContent.trim() + '|' + (b.hidden ? 'escondido' : 'visivel'); })()");
+  checar('o botão de parar volta ao normal quando a fila acaba', botaoVoltou === '■ Parar fila|escondido', botaoVoltou);
+
+  await rodar('new Promise(r => setTimeout(r, 1500))');   // o histórico grava depois de a fila fechar
+  const historicoParado = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-historico.json'), 'utf8')).execucoes.find((e) => e.cancelada);
+  checar('o histórico guarda a rodada cancelada', !!historicoParado && historicoParado.ok >= 1, JSON.stringify(historicoParado && [historicoParado.total, historicoParado.ok, historicoParado.cancelada]));
+  await rodar("window.__demora = 0");
 
   const errosPainel = await rodar("(() => { const t = document.getElementById('auditToast'); return t ? t.textContent : ''; })()");
   if (errosPainel && /Não consegui|Falha/.test(errosPainel)) checar('nenhum erro de painel', false, errosPainel);

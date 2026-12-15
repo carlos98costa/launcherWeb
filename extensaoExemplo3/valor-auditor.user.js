@@ -83,6 +83,7 @@
     var feitos = Object.assign({}, jaFeitos || {}), tentados = 0, novos = 0, i, code, aviso, r;
     if (!jaAberto) await abrirCorreio();
     for (i = 0; i < lista.length; i++) {
+      checarParada();
       code = normalizarCupom(lista[i]);
       if (!code) continue;
       if (feitos[code] && feitos[code].r === 'ok') continue;
@@ -1135,9 +1136,13 @@
     var b = document.querySelector('.modal-box [data-act="closeModal"]');
     if (b) { try { b.click(); } catch (e) {} }
   }
+  /** o painel manda parar: o auditor larga o que estiver fazendo (é o "■ Parar fila") */
+  function pararPedido() { return !!(window.__viAuditor && window.__viAuditor.pararColeta); }
+  function checarParada() { if (pararPedido()) throw new Error('parado a pedido do painel'); }
   async function esperarQue(fn, tentativas, espera, mensagem) {
     var i, v;
     for (i = 0; i < tentativas; i++) {
+      checarParada();                       // não espera 20 s à toa depois de um "parar"
       try { v = fn(); } catch (e) { v = null; }
       if (v) return v;
       await wait(espera);
@@ -1189,6 +1194,7 @@
       return null;
     }, 60, 400, null);
 
+    checarParada();
     var todas = document.querySelector('.m-post [data-act="postAll"]');
     if (todas && !todas.disabled) {
       limparToasts();
@@ -1203,6 +1209,7 @@
     // sobra carta? (o "pegar tudo" desaparece quando só resta uma) pega uma a uma
     var voltas = 0;
     while (voltas++ < 40) {
+      checarParada();
       var uma = document.querySelector('.m-post .pst-list [data-act="postGet"]');
       if (!uma || uma.disabled) break;
       limparToasts();
@@ -1311,6 +1318,7 @@
     var voltas = 0, semBotao = 0, antes = null, agora = null, visitados = {};
     r.baus.restantes = bausNoTotal();
     while (voltas++ < 80) {
+      checarParada();
       var botao = botaoDeBau();
       if (!botao) {
         // este tipo acabou: passa para o próximo tipo que ainda não foi aberto
@@ -1383,6 +1391,7 @@
     };
     if (coletaDomAtiva) return { erro: 'coleta já em andamento', fase: 'início' };
     coletaDomAtiva = true;
+    window.__viAuditor.pararColeta = false;      // cada rodada começa limpa
     try {
       r.fase = 'correio';
       await coletarCorreio(r);
@@ -1398,13 +1407,16 @@
       }
       r.fase = 'concluído';
     } catch (e) {
-      r.erro = String((e && e.message) || e);
+      var msgErro = String((e && e.message) || e);
+      // parar a pedido do painel não é falha: vale o que já rendeu
+      if (pararPedido()) { r.parou = 'pedido do painel'; r.avisoParada = msgErro; } else { r.erro = msgErro; }
     } finally {
       coletaDomAtiva = false;
       try { fecharModais(); } catch (e2) {}
       r.em = Date.now();
       r.resumo = (r.correio.pegas ? r.correio.pegas + ' carta(s)' : 'sem cartas') + ' · ' +
-        r.baus.abertos + ' baú(s)' + (r.baus.parou ? ' (' + r.baus.parou + ')' : '');
+        r.baus.abertos + ' baú(s)' + (r.baus.parou ? ' (' + r.baus.parou + ')' : '') +
+        (r.parou ? ' · parei a pedido do painel' : '');
       out('correio/baús: ' + (r.erro ? 'falhou — ' + r.erro : r.resumo));
     }
     return r;
@@ -1416,6 +1428,8 @@
     cuidarDaConta: cuidarDaConta,
     coletarCorreio: coletarCorreio,
     abrirBaus: abrirBaus,
+    /** o painel liga isto para o auditor largar o que está fazendo (botão "Parar fila") */
+    pararColeta: false,
     versao: 2,
     /** estado(quantas) devolve as últimas linhas do log do auditor (padrão 10) */
     estado: function (quantas) {
@@ -1452,6 +1466,7 @@
      * (o jogo não expõe nenhuma) nem da interface estar aberta.
      */
     auditarAgora: async function (uidPedido) {
+      window.__viAuditor.pararColeta = false;    // um "parar" antigo não pode abortar esta leitura
       var sessao = sessaoDaAba();
       if (!sessao) return { erro: 'sem save nesta aba (conta não está logada aqui)' };
       var ficha = null;

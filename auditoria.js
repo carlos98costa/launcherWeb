@@ -832,13 +832,19 @@
       el.btnCupons.title = `Tenta nos selecionados só os cupons que ainda não foram resgatados (lista com ${quantos})`;
     }
     if (el.cuponsQtd) el.cuponsQtd.textContent = String(cuponsDaConfig().length);
-    if (el.btnCancelarFila) el.btnCancelarFila.hidden = !estado.fila;
+    if (el.btnCancelarFila) {
+      el.btnCancelarFila.hidden = !estado.fila;
+      const parando = !!(estado.fila && estado.fila.cancelar);
+      el.btnCancelarFila.disabled = parando;
+      el.btnCancelarFila.textContent = parando ? '■ parando…' : '■ Parar fila';
+    }
     if (el.filaStatus) {
       el.filaStatus.textContent = estado.fila
         ? `${estado.fila.acao === 'cupons' ? 'resgatando' : estado.fila.acao === 'correio_baus' ? 'coletando correio e abrindo baús' : 'auditando'} ${estado.fila.passo}/${estado.fila.total}` +
           (estado.fila.paralelas > 1 ? ` (${estado.fila.ativas} em paralelo)` : '') +
           `: ${[...estado.fila.atual].join(', ')}` +
-          (estado.fila.falhas ? ` · ${estado.fila.falhas} falha(s)` : '')
+          (estado.fila.falhas ? ` · ${estado.fila.falhas} falha(s)` : '') +
+          (estado.fila.cancelar ? ` · parando${estado.fila.ativas ? ` (${estado.fila.ativas} conta(s) terminando)` : ''}…` : '')
         : estado.filaResumo || '';
       el.filaStatus.dataset.ativo = estado.fila ? '1' : '0';
     }
@@ -1080,6 +1086,9 @@
     trocarVisao('grid');
     toast(`${registro.nick || registro.email} na aba ${aba}${registro.pw ? ' · login preenchido' : ''}`);
   }
+
+  /** abas com trabalho em andamento — é por elas que o "Parar fila" pede para largar */
+  const abasTrabalhando = new Set();
 
   /** audita a conta e fecha a aba dela (o parar do painel) */
   async function pararConta(registro) {
@@ -1376,6 +1385,7 @@
       if (!pane) throw new Error('não consegui preparar a aba ' + aba);
       webview = pane._webview;
       if (!webview) throw new Error('a aba ' + aba + ' não tem navegador');
+      abasTrabalhando.add(webview);
       if (diag) {
         diag.aba = aba;
         captura = capturarConsole(webview, diag);
@@ -1417,6 +1427,7 @@
       }
       throw err;
     } finally {
+      if (webview) abasTrabalhando.delete(webview);
       if (captura) captura.remover();
       if (reservou) liberarReserva(aba);
     }
@@ -2133,9 +2144,21 @@
   });
 
   el.btnCancelarFila?.addEventListener('click', () => {
-    if (!estado.fila) return;
+    if (!estado.fila || estado.fila.cancelar) return;
     estado.fila.cancelar = true;
-    toast('A fila para depois desta conta');
+    // pede para a conta que está na tela largar o que estiver fazendo (correio, baús, cupons)
+    let avisou = 0;
+    for (const webview of abasTrabalhando) {
+      try {
+        void webview.executeJavaScript('window.__viAuditor && (window.__viAuditor.pararColeta = true)');
+        avisou += 1;
+      } catch (err) {
+        console.warn('[auditoria] não consegui avisar a aba para parar:', err && err.message);
+      }
+    }
+    toast(avisou
+      ? 'Parando: deixo a conta atual terminar o que já começou e não pego mais nenhuma'
+      : 'A fila para depois desta conta');
     atualizarSelecao();
   });
 
