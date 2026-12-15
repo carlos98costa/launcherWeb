@@ -147,6 +147,22 @@ async function principal() {
   checar('raridade do herói supremo aparece', raridades.includes('Supremo'), raridades.join(','));
   const potenciais = await rodar("[...document.querySelectorAll('#auditRows tr.audit-row-detail .audit-hero-pot small')].map(e => e.textContent)");
   checar('potencial com faixa aparece (94 · Fenomenal)', potenciais.some((t) => t.startsWith('94') && t.includes('Fenomenal')), potenciais.join(' | '));
+  checar('herói lendário (registro antigo) não aparece: só míticos e supremos', !nomes.includes('Koda') && !(await rodar("document.querySelector('#auditRows tr.audit-row-detail').textContent")).includes('lendários'), nomes.join(','));
+
+  // filtro por raridade + potencial do herói
+  const filtrarHeroi = async (rar, pot) => {
+    await rodar(`(()=>{const a=document.getElementById('auditHeroiRar');a.value=${JSON.stringify(rar)};a.dispatchEvent(new Event('change'));const p=document.getElementById('auditHeroiPot');p.value=${JSON.stringify(pot)};p.dispatchEvent(new Event('change'));return true})()`);
+    return rodar("[...document.querySelectorAll('#auditRows tr.audit-row .audit-cell-conta b')].map(b => b.textContent).sort().join(',')");
+  };
+  const supremos90 = await filtrarHeroi('6', '90');
+  checar('filtro supremos com potencial acima de 90 acha só a conta da Naja (94)', supremos90 === 'AmandaRocha391', supremos90);
+  const miticos80 = await filtrarHeroi('5', '80');
+  checar('filtro míticos ou supremos acima de 80 (Aeron 87, Naja 94, Isa 82)', miticos80 === 'AmandaRocha391,ContaParcial,ThiagoSantos503', miticos80);
+  const supremosQualquer = await filtrarHeroi('6', '0');
+  checar('filtro só supremos, qualquer potencial', supremosQualquer === 'AmandaRocha391', supremosQualquer);
+  const qualquer95 = await filtrarHeroi('todos', '90');
+  checar('potencial acima de 90 ignora o lendário de 99', qualquer95 === 'AmandaRocha391', qualquer95);
+  await filtrarHeroi('todos', '0');
 
   // conta com herói sem leitura mostra o motivo (isola a conta do Thiago pela busca)
   await rodar("(()=>{const b=document.getElementById('auditSearch');b.value='thiago';b.dispatchEvent(new Event('input'));return true})()");

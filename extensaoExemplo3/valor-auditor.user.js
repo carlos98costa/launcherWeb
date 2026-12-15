@@ -492,7 +492,7 @@
     var herois = [], h, ag;
     for (i = 0; i < heroisBrutos.length; i++) {
       h = heroisBrutos[i];
-      if (!h) continue;
+      if (!h || (h.r | 0) < 5) continue;          // só míticos (5) e supremos (6) interessam à auditoria
       ag = AGENTES[h.a | 0] || ['Herói ' + (h.a | 0), ''];
       var pot = potencialDoHeroi(h);
       var jogo = regrasDoJogo();

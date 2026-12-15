@@ -25,6 +25,8 @@
     filtro: document.getElementById('auditStatus'),
     sort: document.getElementById('auditSort'),
     dados: document.getElementById('auditDados'),
+    heroiRar: document.getElementById('auditHeroiRar'),
+    heroiPot: document.getElementById('auditHeroiPot'),
     selTodas: document.getElementById('auditSelTodas'),
     selInfo: document.getElementById('auditSelInfo'),
     btnAuditar: document.getElementById('btnAuditAuditar'),
@@ -79,6 +81,9 @@
     busca: '',
     filtro: 'todas',
     filtroDados: 'todos',
+    /** conta com pelo menos um herói desta raridade mínima (5 mítico, 6 supremo) e potencial > filtroPot */
+    filtroHeroiR: 'todos',
+    filtroPot: 0,
     ordem: 'recentes',
     expandidos: new Set(),
     selecionados: new Set(),
@@ -213,7 +218,10 @@
     const supremos = contar(supremosBruto);
     const temContagem = Boolean(miticosBruto || supremosBruto);
 
-    const herois = (Array.isArray(bruto.herois) ? bruto.herois : []).filter((item) => item && typeof item === 'object');
+    // a auditoria só se interessa por heróis míticos e supremos (registros antigos ainda trazem lendários e abaixo)
+    const herois = (Array.isArray(bruto.herois) ? bruto.herois : []).filter(
+      (item) => item && typeof item === 'object' && (item.r == null || Number(item.r) >= 5),
+    );
     const heroisLidos = herois.filter((item) => item.nome);
     const cupons = bruto.cupons && typeof bruto.cupons === 'object' ? bruto.cupons : {};
     const listaCupons = cuponsDaConfig();
@@ -322,12 +330,24 @@
     }
   }
 
+  /** heróis da conta que passam no filtro de raridade + potencial */
+  function heroisNoFiltro(registro) {
+    const minR = estado.filtroHeroiR === 'todos' ? 5 : Number(estado.filtroHeroiR);
+    const minPot = Number(estado.filtroPot) || 0;
+    return registro.heroisLidos.filter((heroi) => Number(heroi.r) >= minR && (!minPot || Number(heroi.potencial) > minPot));
+  }
+
+  function filtroDeHeroiLigado() {
+    return estado.filtroHeroiR !== 'todos' || Number(estado.filtroPot) > 0;
+  }
+
   function filtrar() {
     const busca = estado.busca.trim().toLowerCase();
     let lista = normalizados();
 
     if (estado.filtro !== 'todas') lista = lista.filter((registro) => registro.categoria === estado.filtro);
     if (estado.filtroDados !== 'todos') lista = lista.filter(passaFiltroDados);
+    if (filtroDeHeroiLigado()) lista = lista.filter((registro) => heroisNoFiltro(registro).length > 0);
 
     if (busca) {
       lista = lista.filter((registro) =>
@@ -537,7 +557,6 @@
     if (registro.heroisLidos.length) {
       const supremos = registro.heroisLidos.filter((heroi) => Number(heroi.r) === 6);
       const miticos = registro.heroisLidos.filter((heroi) => Number(heroi.r) === 5);
-      const outros = registro.heroisLidos.filter((heroi) => ![5, 6].includes(Number(heroi.r)));
       const semLeitura = registro.herois.filter((heroi) => !heroi.nome);
 
       blocos.push(
@@ -549,9 +568,6 @@
             : null,
           miticos.length
             ? h('div', { class: 'audit-herois-grupo' }, h('span', { class: 'audit-herois-titulo is-r5', text: `Míticos (${miticos.length})` }), miticos.map((h2) => linhaHeroi(h2, registro)))
-            : null,
-          outros.length
-            ? h('div', { class: 'audit-herois-grupo' }, h('span', { class: 'audit-herois-titulo', text: `Outros lendários (${outros.length})` }), outros.map((h2) => linhaHeroi(h2, registro)))
             : null,
           semLeitura.length
             ? h(
@@ -576,7 +592,7 @@
           'p',
           { class: 'audit-detail-vazio' },
           registro.temContagem
-            ? 'Nenhum herói lendário registrado nesta conta.'
+            ? 'Nenhum herói mítico ou supremo nesta conta.'
             : 'Sem avaliação: abra a conta no launcher para conferir no jogo.',
         ),
       );
@@ -2288,6 +2304,14 @@
   });
   el.dados?.addEventListener('change', () => {
     estado.filtroDados = el.dados.value;
+    render();
+  });
+  el.heroiRar?.addEventListener('change', () => {
+    estado.filtroHeroiR = el.heroiRar.value;
+    render();
+  });
+  el.heroiPot?.addEventListener('change', () => {
+    estado.filtroPot = Number(el.heroiPot.value) || 0;
     render();
   });
   el.selTodas?.addEventListener('change', (evento) => alternarSelecaoTodas(evento.currentTarget.checked));

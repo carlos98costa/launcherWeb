@@ -84,6 +84,7 @@ module.exports = {
     contagens: { fonte: 'perfil do jogo', miticos: { itens: 10, herois: 1, total: 11 }, supremos: { itens: 1, herois: 1, total: 2 } },
     herois: [
       { id: 47, nome: 'Naja', raridade: 'Supremo', r: 6, nivel: 1, poder: '1,82K', poderNumero: 1820, poderAproximado: true, potencial: 94, potencialFaixa: 'Fenomenal', atributos: { atk: { rotulo: 'Ataque', valor: 412, itens: 7, principal: true }, as: { rotulo: 'Vel. Ataque', valor: 118, itens: null, principal: false }, crit: { rotulo: 'Crítico', valor: 96, itens: 9, principal: false }, def: { rotulo: 'Defesa', valor: 320, itens: 18, principal: false }, ms: { rotulo: 'Movimento', valor: 74, itens: null, principal: false }, sup: { rotulo: 'Suporte', valor: 210, itens: 4, principal: false } }, fonte: 'detalhe do herói' },
+      { id: 31, nome: 'Koda', raridade: 'Lendário', r: 4, nivel: 1, poder: '300', poderNumero: 300, poderAproximado: false, potencial: 99, potencialFaixa: 'Perfeito', fonte: 'detalhe do herói' },
       { id: 25, nome: 'Karen', raridade: 'Mítico', r: 5, nivel: 1, poder: '440', poderNumero: 440, poderAproximado: false, potencial: 42, potencialFaixa: 'Bom', fonte: 'detalhe do herói' },
     ],
     detalhesSupremos: ['1 item(ns)', '1 herói(s)'],

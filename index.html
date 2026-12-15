@@ -131,6 +131,17 @@
         <option value="sem-uid">Sem uid (criação não confirmada)</option>
         <option value="sem-cupons">Faltam cupons</option>
       </select>
+      <select id="auditHeroiRar" aria-label="Filtrar por raridade do herói" title="Conta que tem pelo menos um herói desta raridade (com o potencial ao lado)">
+        <option value="todos">Heróis: qualquer um</option>
+        <option value="6">Heróis supremos</option>
+        <option value="5">Heróis míticos ou supremos</option>
+      </select>
+      <select id="auditHeroiPot" aria-label="Potencial mínimo do herói" title="Conta que tem pelo menos um herói (da raridade ao lado) com potencial acima deste valor">
+        <option value="0">Qualquer potencial</option>
+        <option value="70">Potencial acima de 70</option>
+        <option value="80">Potencial acima de 80</option>
+        <option value="90">Potencial acima de 90</option>
+      </select>
     </div>
 
     <div class="audit-bulk">
@@ -194,7 +205,7 @@
             <th>Veredito</th>
             <th>Míticos</th>
             <th>Supremos</th>
-            <th>Heróis lendários</th>
+            <th>Heróis míticos e supremos</th>
             <th>Atualizada</th>
             <th></th>
           </tr>

@@ -1,6 +1,6 @@
 {
   "name": "game-web-launcher",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Launcher leve para abrir páginas de jogos em múltiplas contas isoladas",
   "main": "main.js",
   "scripts": {

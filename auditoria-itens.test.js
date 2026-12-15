@@ -365,6 +365,7 @@ assert.deepStrictEqual(fichaDoSave.capacidades, { herois: 200, itens: 250 });
 assert.strictEqual(fichaDoSave.equipe.length, 2);
 assert.strictEqual(fichaDoSave.contagens.supremos.herois, 1);
 assert.strictEqual(fichaDoSave.contagens.miticos.herois, 1);
+assert.deepStrictEqual(fichaDoSave.herois.map((h) => h.r).sort(), [5, 6], 'só heróis míticos e supremos são coletados (o lendário fica de fora)');
 assert.strictEqual(fichaDoSave.contagens.supremos.itens, 1);
 assert.strictEqual(fichaDoSave.contagens.miticos.itens, 1);
 assert.strictEqual(fichaDoSave.contagens.supremos.total, 2);
