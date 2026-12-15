@@ -1333,6 +1333,13 @@ body[data-view="audit"] #grid {
   color: #ff8f98;
 }
 
+/* resolvido, mas sem prêmio nesta conta (já usado / venceu / esgotado / inválido):
+   nada a fazer, então fica neutro em vez de vermelho */
+.audit-cupom.is-fechado {
+  border-color: rgba(120, 120, 120, 0.3);
+  color: #8a8a8a;
+}
+
 .audit-bulk {
   display: flex;
   align-items: center;

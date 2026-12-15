@@ -378,6 +378,11 @@ async function principal() {
   checar('cupom resgatado vem marcado', /is-ok/.test(porCodigo.BETA2ON || ''), porCodigo.BETA2ON);
   checar('cupom já usado e cupom inválido ficam registrados', /is-ja-usado/.test(porCodigo.ISATEAMO || '') && /is-invalido/.test(porCodigo.BETA3K || ''), JSON.stringify([porCodigo.ISATEAMO, porCodigo.BETA3K]));
   checar('cupom novo aparece como pendente', /is-pendente/.test(porCodigo.BEMVINDOVLAD || ''), porCodigo.BEMVINDOVLAD);
+  checar('cupom resolvido sem prêmio não fica vermelho de erro', /is-fechado/.test(porCodigo.ISATEAMO || '') && /is-fechado/.test(porCodigo.BETA3K || ''), JSON.stringify([porCodigo.ISATEAMO, porCodigo.BETA3K]));
+  const tituloCupons = await rodar("(document.querySelector('#auditRows .audit-cupons .audit-herois-titulo') || {}).textContent || ''");
+  checar('ficha diz o que já está resolvido e o que ainda falta', /7\/10 resgatados/.test(tituloCupons) && /2 já usado/.test(tituloCupons) && /faltam 1/.test(tituloCupons), tituloCupons);
+  const tituloSeloCupons = await rodar("(() => { const b = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /ThiagoSantos503/.test(r.textContent)); return b ? (b.querySelector('.audit-cupom-tag') || {}).title || '' : ''; })()");
+  checar('pendência do selo é só o que o jogo ainda não respondeu', /Faltam: BEMVINDOVLAD/.test(tituloSeloCupons) && !/ISATEAMO/.test(tituloSeloCupons) && !/BETA3K/.test(tituloSeloCupons), tituloSeloCupons);
 
   const rodape = await rodar("(document.querySelector('#auditRows .audit-itens-rodape') || {}).textContent || ''");
   checar('rodapé diz o tamanho do inventário', /24/.test(rodape), rodape);

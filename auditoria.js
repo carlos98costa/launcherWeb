@@ -163,12 +163,24 @@
   const CUPOM_ROTULO = {
     ok: 'resgatado',
     'ja-usado': 'já usado nesta conta',
-    expirado: 'cupom expirado',
+    esgotado: 'promoção esgotada',
+    expirado: 'cupom vencido',
     encerrado: 'promoção encerrada',
     invalido: 'código inválido',
+    bloqueado: 'o jogo pediu para esperar 1 hora',
+    'sem-resposta': 'o jogo não respondeu — tenta de novo',
     'sem-login': 'precisa estar logado',
     erro: 'erro no resgate',
   };
+
+  /**
+   * Cupom "resolvido" = o jogo já respondeu sobre ele nesta conta, então não se tenta mais:
+   * se o prêmio chegou, foi usado agora; se veio "já usado"/"venceu"/"inválido", já tinha
+   * sido usado (ou não serve). Só fica pendente o que o jogo não respondeu (ou pediu para
+   * esperar / faltou a tela do Correio) — esse não diz nada sobre o código.
+   */
+  const CUPOM_FECHADO = new Set(['ok', 'ja-usado', 'esgotado', 'expirado', 'encerrado', 'invalido']);
+  const cupomFechado = (anotado) => Boolean(anotado && CUPOM_FECHADO.has(String(anotado.r || '')));
 
   function fmtData(ms) {
     const n = Number(ms || 0);
@@ -206,7 +218,9 @@
     const cupons = bruto.cupons && typeof bruto.cupons === 'object' ? bruto.cupons : {};
     const listaCupons = cuponsDaConfig();
     const cuponsOk = listaCupons.filter((codigo) => cupons[codigo] && cupons[codigo].r === 'ok');
-    const cuponsPendentes = listaCupons.filter((codigo) => !(cupons[codigo] && cupons[codigo].r === 'ok'));
+    const cuponsResolvidos = listaCupons.filter((codigo) => cupomFechado(cupons[codigo]));
+    const cuponsUsados = cuponsResolvidos.filter((codigo) => cupons[codigo].r !== 'ok');
+    const cuponsPendentes = listaCupons.filter((codigo) => !cupomFechado(cupons[codigo]));
     const itens = (Array.isArray(bruto.itens) ? bruto.itens : []).filter((item) => item && typeof item === 'object');
     const itensLidos = itens.filter((item) => item.nome);
     const itensSupremos = itensLidos.filter((item) => Number(item.r) === 6);
@@ -247,6 +261,8 @@
       cupons,
       cuponsTotal: listaCupons.length,
       cuponsOk,
+      cuponsResolvidos,
+      cuponsUsados,
       cuponsPendentes,
       cuponsEm: Number(bruto.cuponsEm) || 0,
       herois,
@@ -573,7 +589,10 @@
           h('span', {
             class: 'audit-herois-titulo',
             text:
-              `Cupons (${registro.cuponsOk.length}/${registro.cuponsTotal} resgatados)` +
+              `Cupons (${registro.cuponsOk.length}/${registro.cuponsTotal} resgatados` +
+              (registro.cuponsUsados.length ? ` · ${registro.cuponsUsados.length} já usado(s)/sem prêmio` : '') +
+              ')' +
+              (registro.cuponsPendentes.length ? ` — faltam ${registro.cuponsPendentes.length}` : ' — nada pendente') +
               (registro.cuponsEm ? ' · última rodada em ' + fmtData(registro.cuponsEm) : ''),
           }),
           h(
@@ -582,11 +601,12 @@
             ...cuponsDaConfig().map((codigo) => {
               const dado = registro.cupons[codigo];
               const r = dado ? dado.r : 'pendente';
+              const fechado = cupomFechado(dado);
               const rotulo = dado ? CUPOM_ROTULO[r] || r : 'ainda não tentado nesta conta';
               return h('span', {
-                class: 'audit-cupom is-' + r,
+                class: 'audit-cupom is-' + r + (fechado && r !== 'ok' ? ' is-fechado' : ''),
                 title: rotulo + (dado && dado.msg ? ' — ' + dado.msg : '') + (dado && dado.em ? ' (' + fmtData(dado.em) + ')' : ''),
-                text: (r === 'ok' ? '✓ ' : r === 'pendente' ? '· ' : '✕ ') + codigo,
+                text: (r === 'ok' ? '✓ ' : fechado || r === 'pendente' ? '· ' : '! ') + codigo,
               });
             }),
           ),
@@ -773,8 +793,11 @@
                 class: 'audit-cupom-tag' + (registro.cuponsPendentes.length ? ' is-faltando' : ' is-completo'),
                 title: registro.cuponsPendentes.length
                   ? 'Faltam: ' + registro.cuponsPendentes.join(', ')
-                  : 'Todos os cupons conhecidos já foram resgatados nesta conta',
-                text: '🎟 ' + registro.cuponsOk.length + '/' + registro.cuponsTotal,
+                  : 'Nada pendente: todo cupom da lista já foi resgatado, já estava usado ou não vale mais nesta conta' +
+                    (registro.cuponsUsados.length ? ' (' + registro.cuponsUsados.length + ' sem prêmio)' : ''),
+                text:
+                  '🎟 ' + registro.cuponsOk.length + '/' + registro.cuponsTotal +
+                  (registro.cuponsUsados.length ? ' · ' + registro.cuponsUsados.length + ' usados' : ''),
               })
             : null,
         ),
@@ -1534,7 +1557,9 @@
 
     let resultado;
     if (cupons && !contagens) {
-      resultado = `cupons: ${cuponsOk} resgatado(s)` + (ficha.cuponsNovos ? ` (${ficha.cuponsNovos} novo(s) agora)` : '');
+      resultado = `cupons: ${cuponsOk} resgatado(s)` +
+        (ficha.cuponsFechados ? ` · ${ficha.cuponsFechados} de ${Object.keys(cupons).length} já resolvido(s) nesta conta` : '') +
+        (ficha.cuponsNovos ? ` (${ficha.cuponsNovos} novo(s) agora)` : '');
     } else {
       const supremos = contagens && contagens.supremos ? contagens.supremos.total : null;
       resultado =
@@ -1585,7 +1610,7 @@
       if (!lista.length) throw new Error('nenhum cupom na lista do launcher');
       const ficha = await webview.executeJavaScript(
         '(window.__viAuditor && window.__viAuditor.resgatarCuponsAgora) ? window.__viAuditor.resgatarCuponsAgora(' +
-          JSON.stringify(lista) +
+          JSON.stringify({ cupons: lista, jaFeitos: (registro && registro.cupons) || {}, email: (registro && registro.email) || '' }) +
           ') : null',
         true,
       );

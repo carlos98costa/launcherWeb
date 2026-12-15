@@ -246,6 +246,7 @@ assert.strictEqual(classificarResgate('Deu ruim no servidor'), 'erro');
     VALOR: 'Você já usou esse código.',
     BETA3K: 'Código inválido.',
     LIMITE: 'Esse código já foi usado por todo mundo que podia.',
+    ESPERA: 'Muitos códigos errados. Espere 1 hora para tentar de novo.',
   };
   const digitados = [];
   const toasts = documento.createElement('div');
@@ -287,11 +288,33 @@ assert.strictEqual(classificarResgate('Deu ruim no servidor'), 'erro');
   assert.strictEqual(mapa.novos, 0, 'nenhum cupom novo aceito nesta rodada');
   assert.strictEqual(limparToasts(), undefined);
   assert.strictEqual(toastsLidos().length, 0, 'os avisos antigos são limpos entre um código e outro');
+  assert.strictEqual(mapa.fechados, 4, 'BETA2ON (já resolvido) + VALOR + BETA3K + LIMITE');
+
+  // a regra do pedido: o que o jogo já respondeu NÃO volta para a fila. Chegou prêmio = usou
+  // agora; "já usado"/"inválido"/"esgotado" = já tinha usado ou não serve. Nada é digitado de novo.
+  digitados.length = 0;
+  const mapaRepetido = await resgatarCupons(['BETA2ON', 'VALOR', 'BETA3K', 'LIMITE'], mapa.cupons);
+  assert.deepStrictEqual(digitados, [], 'cupom já respondido pelo jogo não é tentado de novo');
+  assert.strictEqual(mapaRepetido.tentados, 0);
+  assert.strictEqual(mapaRepetido.novos, 0);
+  assert.strictEqual(mapaRepetido.fechados, 4);
+  assert.strictEqual(mapaRepetido.cupons.VALOR.r, 'ja-usado', 'o resultado antigo continua guardado');
+  assert.ok(/já usou/.test(mapaRepetido.cupons.VALOR.msg), 'a mensagem do jogo fica registrada');
+
+  // quando o jogo manda esperar ("muitos códigos errados"), a lista para ali em vez de
+  // queimar os cupons restantes (o castigo cresce a cada tentativa)
+  digitados.length = 0;
+  const mapaBloqueio = await resgatarCupons(['ESPERA', 'BEMVINDOVLAD'], {});
+  assert.deepStrictEqual(digitados, ['ESPERA'], 'parou no bloqueio, sem digitar o próximo');
+  assert.strictEqual(mapaBloqueio.cupons.ESPERA.r, 'bloqueado');
+  assert.ok(!mapaBloqueio.cupons.BEMVINDOVLAD, 'o cupom seguinte fica pendente para a próxima rodada');
+  assert.strictEqual(mapaBloqueio.novos, 0);
 
   // rodada com cupom novo: registra ok e conta os novos
   const mapa2 = await resgatarCupons(['BEMVINDOVLAD'], {});
   assert.strictEqual(mapa2.cupons.BEMVINDOVLAD.r, 'ok');
   assert.strictEqual(mapa2.novos, 1);
+  assert.strictEqual(mapa2.fechados, 1);
   console.log('cupons por conta:', JSON.stringify(mapa.cupons));
   console.log('OK: cupons resgatados pela tela do Correio (aviso do jogo classificado), curtos ignorados e os já resgatados pulados');
 })();

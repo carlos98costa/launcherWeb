@@ -42,6 +42,16 @@
     ['sem-login', /entre na conta|fa[çc]a login|sess[ãa]o/i]
   ];
 
+  /* Quando o cupom está FECHADO nesta conta. Uma vez que o jogo respondeu sobre o código,
+     não se tenta mais: se o prêmio chegou, ele foi usado agora; se veio "já usado", "venceu",
+     "esgotado" ou "inválido", já tinha sido usado (ou não serve). Só continua pendente o que
+     o jogo NÃO respondeu, o que ele mandou esperar ("muitos códigos errados") e o que faltou
+     de tela/login — esses não dizem nada sobre o código. */
+  var CUPOM_FECHADO = { ok: 1, 'ja-usado': 1, esgotado: 1, expirado: 1, encerrado: 1, invalido: 1 };
+  function cupomFechado(anotado) {
+    return !!(anotado && CUPOM_FECHADO[String(anotado.r || '')]);
+  }
+
   /** o jogo só conta o resgate quando o aviso diz que o prêmio chegou no Correio */
   function classificarResgate(texto) {
     var t = String(texto || '');
@@ -76,19 +86,22 @@
 
   /**
    * Resgata cupons pela TELA do Correio (é assim que o jogo faz: campo #postCodeIn +
-   * botão [data-act=postCode] → o resultado vem no aviso de #toasts). Pula o que já
-   * foi resgatado com sucesso nesta conta e devolve o mapa completo para guardar.
+   * botão [data-act=postCode] → o resultado vem no aviso de #toasts).
+   * Cada código é tentado UMA vez por conta: qualquer resposta do jogo fecha o cupom
+   * (o prêmio chegou = usou agora; "já usado"/"venceu"/"inválido" = já tinha usado ou
+   * não serve), e ele não volta mais na fila. Só continua pendente o que o jogo não
+   * respondeu (ou pediu para esperar / faltou tela) — esse não diz nada sobre o código.
    */
   async function resgatarCupons(lista, jaFeitos, jaAberto) {
     var travadaRede = limiteDeRede();
     if (travadaRede) return { cupons: {}, tentados: 0, novos: 0, aviso: travadaRede, limiteRede: true };
-    var feitos = Object.assign({}, jaFeitos || {}), tentados = 0, novos = 0, i, code, aviso, r;
+    var feitos = Object.assign({}, jaFeitos || {}), tentados = 0, novos = 0, fechados = 0, i, code, aviso, r;
     if (!jaAberto) await abrirCorreio();
     for (i = 0; i < lista.length; i++) {
       checarParada();
       code = normalizarCupom(lista[i]);
       if (!code) continue;
-      if (feitos[code] && feitos[code].r === 'ok') continue;
+      if (cupomFechado(feitos[code])) { fechados += 1; continue; }   // já resolvido nesta conta
       var campo = document.getElementById('postCodeIn');
       var envia = document.querySelector('.m-post [data-act="postCode"]');
       if (!campo || !envia) { feitos[code] = { r: 'erro', msg: 'sem campo de código no Correio', em: Date.now() }; continue; }
@@ -100,11 +113,17 @@
       aviso = await esperarAviso(null, 40);
       r = classificarResgate(aviso || '');
       feitos[code] = { r: r, msg: aviso ? String(aviso).slice(0, 140) : null, em: Date.now() };
-      if (r === 'ok') novos += 1;
+      if (r === 'ok') { novos += 1; fechados += 1; }
+      else if (cupomFechado(feitos[code])) fechados += 1;
       out('cupom ' + code + ': ' + r + (aviso ? ' (' + aviso + ')' : ' (o jogo não respondeu)'));
+      if (r === 'bloqueado') {
+        // o jogo devolve isso depois de vários códigos errados; insistir só aumenta o castigo
+        out('cupons: o jogo pediu para esperar 1 hora — paro esta lista aqui');
+        break;
+      }
       await wait(900);
     }
-    return { cupons: feitos, tentados: tentados, novos: novos };
+    return { cupons: feitos, tentados: tentados, fechados: fechados, novos: novos };
   }
 
   function salvarRegistro(c, dados) {
@@ -827,7 +846,7 @@
     var antes = cuponsDoRegistro(emailConta);
     var pendentes = (cfg.codes || '').split(/\s+/).filter(Boolean).filter(function (c) {
       var n = normalizarCupom(c);
-      return n && !(antes[n] && antes[n].r === 'ok');
+      return n && !cupomFechado(antes[n]);
     });
     out('cupons: ' + pendentes.length + ' a tentar (de ' + (cfg.codes || '').split(/\s+/).filter(Boolean).length + ' conhecidos)');
     var cupons = await resgatarCupons(V, pendentes, antes);
@@ -1421,10 +1440,9 @@
     try {
       var travadaLimite = limiteDeRede();
       if (travadaLimite) { r.limiteRede = true; r.fase = 'limite de rede'; throw new Error(travadaLimite); }
-      r.fase = 'correio';
-      await coletarCorreio(r);
-      r.fase = 'baús';
-      await abrirBaus(r);
+      /* Cupons PRIMEIRO: o prêmio do resgate chega como CARTA no Correio, então a caixa
+         tem de ser lida depois do resgate — rodando por último, a carta ficava parada
+         até a próxima passada e a conta parecia não ter recebido nada. */
       if (opt.cupons && opt.cupons.length) {
         r.fase = 'cupons';
         var c = await resgatarCupons(opt.cupons, opt.jaFeitos, false);
@@ -1432,7 +1450,18 @@
         r.cuponsEm = Date.now();
         r.cuponsTentados = c.tentados;
         r.cuponsNovos = c.novos;
+        r.cuponsFechados = c.fechados;
+        if (c.novos) {
+          // fecha e reabre o Correio para o jogo buscar a lista já com as cartas novas
+          try { fecharModais(); } catch (eCupom) {}
+          await esperarQue(function () { return !caixaVisivel('m-post'); }, 12, 250, null);
+          await wait(900);
+        }
       }
+      r.fase = 'correio';
+      await coletarCorreio(r);
+      r.fase = 'baús';
+      await abrirBaus(r);
       r.fase = 'concluído';
     } catch (e) {
       var msgErro = String((e && e.message) || e);
@@ -1569,12 +1598,12 @@
       }
       try { fecharModais(); } catch (e2) {}
 
-      var identidade = { email: '', nick: '', uid: sessao.uid };
       var bicho = { cupons: r.cupons, cuponsEm: Date.now(), atualizadoEm: Date.now() };
-      try { salvarRegistro(identidade, bicho); } catch (e3) { P('salvar cupons: ' + (e3 && e3.message)); }
-      out('cupons desta conta: ' + Object.keys(r.cupons).filter(function (k) { return r.cupons[k].r === 'ok'; }).length
-        + ' resgatado(s) · ' + r.tentados + ' tentado(s) agora');
-      return Object.assign({ uid: sessao.uid, tentadosAgora: r.tentados, cuponsNovos: r.novos }, bicho);
+      // sem e-mail não dá para anotar no registro local do jogo: quem grava é o launcher
+      if (email) { try { salvarRegistro({ email: email }, bicho); } catch (e3) { P('salvar cupons: ' + (e3 && e3.message)); } }
+      var ok = Object.keys(r.cupons).filter(function (k) { return r.cupons[k].r === 'ok'; }).length;
+      out('cupons desta conta: ' + ok + ' resgatado(s) · ' + (r.fechados || 0) + ' resolvido(s) · ' + r.tentados + ' tentado(s) agora');
+      return Object.assign({ uid: sessao.uid, tentadosAgora: r.tentados, cuponsNovos: r.novos, cuponsFechados: r.fechados }, bicho);
     },
     abrirPainel: function () { painel(); }
   };
