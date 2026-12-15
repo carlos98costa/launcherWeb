@@ -370,6 +370,15 @@ async function principal() {
   checar('atributo sem principal não fica destacado', sup && sup[3] === false && sup[1] === '210', JSON.stringify(sup));
   const semAtributos = await rodar("document.querySelectorAll('#auditRows .audit-atributos').length");
   checar('só o herói com atributos lidos mostra a linha', semAtributos === 1, 'linhas de atributos=' + semAtributos);
+  const seloCupons = await rodar("(() => { const b = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /ThiagoSantos503/.test(r.textContent)); return b ? (b.querySelector('.audit-cupom-tag') || {}).textContent || '' : ''; })()");
+  checar('linha mostra quantos cupons a conta já resgatou', /7\/10/.test(seloCupons), seloCupons);
+  const cuponsNaFicha = JSON.parse(await rodar("JSON.stringify([...document.querySelectorAll('#auditRows .audit-cupom')].map((c) => [c.textContent, c.className]))"));
+  checar('ficha lista os 10 cupons com o resultado de cada um', cuponsNaFicha.length === 10, JSON.stringify(cuponsNaFicha.map((c) => c[0])));
+  const porCodigo = Object.fromEntries(cuponsNaFicha.map(([texto, classe]) => [texto.replace(/^[^A-Z0-9]+/, ''), classe]));
+  checar('cupom resgatado vem marcado', /is-ok/.test(porCodigo.BETA2ON || ''), porCodigo.BETA2ON);
+  checar('cupom já usado e cupom inválido ficam registrados', /is-ja-usado/.test(porCodigo.ISATEAMO || '') && /is-invalido/.test(porCodigo.BETA3K || ''), JSON.stringify([porCodigo.ISATEAMO, porCodigo.BETA3K]));
+  checar('cupom novo aparece como pendente', /is-pendente/.test(porCodigo.BEMVINDOVLAD || ''), porCodigo.BEMVINDOVLAD);
+
   const rodape = await rodar("(document.querySelector('#auditRows .audit-itens-rodape') || {}).textContent || ''");
   checar('rodapé diz o tamanho do inventário', /24/.test(rodape), rodape);
 
@@ -523,6 +532,15 @@ async function principal() {
             const acharEmail = /const ALVO = "([^"]*)"/.exec(c);
             if (acharEmail) login = acharEmail[1].toLowerCase();          // script de login do jogo
             if (c.includes('ACCT().user.uid')) return window.__uidPorEmail[login] || null;
+            if (c.includes('resgatarCuponsAgora')) {
+              // a lista sai do próprio código que o painel mandou
+              const lista = JSON.parse(c.slice(c.indexOf('['), c.lastIndexOf(']') + 1));
+              const cupons = {};
+              lista.forEach((codigo) => { cupons[codigo] = { r: 'ok', em: Date.now() }; });
+              // sem nick no retorno: o auditor real devolve o nome da própria conta,
+              // e aqui o teste confere que o nick guardado não é sobrescrito
+              return { uid: window.__uidPorEmail[login] || '', email: login, cupons: cupons, cuponsEm: Date.now(), atualizadoEm: Date.now(), tentadosAgora: 3, cuponsNovos: 3 };
+            }
             if (c.includes('auditarAgora')) {
               window.__emAndamento += 1;                                   // mede quantas abas leem ao mesmo tempo
               window.__maxParalelo = Math.max(window.__maxParalelo, window.__emAndamento);
@@ -582,6 +600,36 @@ async function principal() {
   checar('cria aba nova quando as livres acabam (sem repetir id)', novasAbas.length === 1 && novasAbas[0] === 9, JSON.stringify(novasAbas));
   const fechadasDepois = JSON.parse(await rodar('JSON.stringify(window.__fechadas)'));
   checar('fecha a aba de cada conta do lote paralelo', fechadasDepois.length === fechadasAntes + 3, JSON.stringify(fechadasDepois));
+
+
+  /* ---- rodada de cupons em contas antigas ---- */
+
+  await filtrarPor('todos');
+  const semCupons = await rodar("JSON.stringify([...document.querySelectorAll('#auditRows tr.audit-row .audit-cell-conta b')].map((b) => b.textContent))");
+  await filtrarPor('sem-cupons');
+  const nicksSemCupons = JSON.parse(await rodar("JSON.stringify([...document.querySelectorAll('#auditRows tr.audit-row .audit-cell-conta b')].map((b) => b.textContent))"));
+  checar('filtro "faltam cupons" deixa de fora quem já resgatou tudo', nicksSemCupons.includes('ThiagoSantos503') && !nicksSemCupons.includes('JoseRibeiro495'), `sem-cupons=${nicksSemCupons.join(',')} (todas: ${semCupons})`);
+
+  await filtrarPor('todos');
+  await rodar("(() => { ['ThiagoSantos503', 'JoseRibeiro495'].forEach((nick) => { const b = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => new RegExp(nick).test(r.textContent)); if (b) { const c = b.querySelector('.audit-sel'); c.checked = true; c.dispatchEvent(new Event('change')); } }); return true; })()");
+  const fechadasAntesCupom = JSON.parse(await rodar('JSON.stringify(window.__fechadas)')).length;
+  await rodar("document.getElementById('btnAuditCupons').click()");
+  await rodar('new Promise(r => setTimeout(r, 400))');
+  const statusCupons = await rodar("document.getElementById('auditFilaStatus').textContent");
+  checar('fila de cupons avisa que está resgatando', /resgatando \d+\/2/.test(statusCupons), statusCupons);
+  await rodar('new Promise(r => setTimeout(r, 8000))');
+  const statusFimCupons = await rodar("document.getElementById('auditFilaStatus').textContent");
+  checar('fila de cupons termina e informa', /fila: 2\/2 com cupons rodados/.test(statusFimCupons), statusFimCupons);
+  checar('fila de cupons fecha a aba de cada conta', JSON.parse(await rodar('JSON.stringify(window.__fechadas)')).length === fechadasAntesCupom + 2);
+
+  const arquivoCupons = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros;
+  const thiagoSalvo = arquivoCupons.find((r) => r.uid === 'UID_THIAGO');
+  const cuponsThiago = (thiagoSalvo || {}).cupons || {};
+  checar('rodada grava os cupons resgatados na conta antiga', Object.keys(cuponsThiago).length === 10 && Object.values(cuponsThiago).every((c) => c.r === 'ok'), JSON.stringify(cuponsThiago));
+  checar('rodada mantém o resto da ficha da conta', !!thiagoSalvo && Array.isArray(thiagoSalvo.itens) && thiagoSalvo.itens.length > 0, JSON.stringify((thiagoSalvo || {}).itens));
+  checar('rodada de cupons não mexe no nick da conta', !!thiagoSalvo && thiagoSalvo.nick === 'ThiagoSantos503', (thiagoSalvo || {}).nick);
+  const seloDepois = await rodar("(() => { const b = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /ThiagoSantos503/.test(r.textContent)); return b ? (b.querySelector('.audit-cupom-tag') || {}).className + '|' + (b.querySelector('.audit-cupom-tag') || {}).textContent : ''; })()");
+  checar('selo da linha passa a 10/10 depois da rodada', /is-completo\|🎟 10\/10/.test(seloDepois), seloDepois);
 
   const errosPainel = await rodar("(() => { const t = document.getElementById('auditToast'); return t ? t.textContent : ''; })()");
   if (errosPainel && /Não consegui|Falha/.test(errosPainel)) checar('nenhum erro de painel', false, errosPainel);

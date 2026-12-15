@@ -84,6 +84,16 @@ function mesclarRegistro(antigo, novo) {
     base.herois = mesclarHerois(base.herois, outra);
   }
 
+  // Cupons: mapa código → resultado. Junta os dois lados (nunca perde um código já
+  // resgatado) e, no código repetido, fica o resultado da leitura mais nova.
+  const cuponsAntigo = (antigo && antigo.cupons) || {};
+  const cuponsNovo = (novo && novo.cupons) || {};
+  if (Object.keys(cuponsAntigo).length || Object.keys(cuponsNovo).length) {
+    base.cupons = carimbo(novo) >= carimbo(antigo)
+      ? { ...cuponsAntigo, ...cuponsNovo }
+      : { ...cuponsNovo, ...cuponsAntigo };
+  }
+
   // uid e e-mail que existirem em qualquer das versões sobrevivem
   if (!base.uid && (antigo.uid || novo.uid)) base.uid = antigo.uid || novo.uid;
   if (!base.email && (antigo.email || novo.email)) base.email = antigo.email || novo.email;

@@ -28,6 +28,13 @@
     selTodas: document.getElementById('auditSelTodas'),
     selInfo: document.getElementById('auditSelInfo'),
     btnAuditar: document.getElementById('btnAuditAuditar'),
+    btnCupons: document.getElementById('btnAuditCupons'),
+    btnCuponsEditor: document.getElementById('btnAuditCuponsEditor'),
+    btnCuponsSalvar: document.getElementById('btnAuditCuponsSalvar'),
+    btnCuponsFechar: document.getElementById('btnAuditCuponsFechar'),
+    cuponsEditor: document.getElementById('auditCuponsEditor'),
+    cuponsTexto: document.getElementById('auditCuponsTexto'),
+    cuponsQtd: document.getElementById('auditCuponsQtd'),
     btnCancelarFila: document.getElementById('btnAuditCancelarFila'),
     btnLimparSel: document.getElementById('btnAuditLimparSel'),
     fecharAbas: document.getElementById('auditFecharAbas'),
@@ -104,6 +111,44 @@
 
   const fmtNum = (n) => Number(n || 0).toLocaleString('pt-BR');
 
+  /* ---------------- cupons ---------------- */
+
+  /** a mesma lista que o auditor usa como reserva (config.cupons manda, quando existe) */
+  const CUPONS_PADRAO = [
+    'BETA2ON', 'VALOR2MIL', 'ISATEAMO', 'BETALINDO', 'VALOR',
+    'BETACHINA', 'BETASABADO', 'BETALEGAL', 'BETA3K', 'BEMVINDOVLAD',
+  ];
+
+  /** o jogo aceita cupom como maiúsculas + letras/números, de 4 a 24 caracteres */
+  function normalizarCodigo(codigo) {
+    const texto = String(codigo == null ? '' : codigo).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return texto.length >= 4 && texto.length <= 24 ? texto : '';
+  }
+
+  function cuponsDaConfig() {
+    const bruto = typeof config === 'object' && config && Array.isArray(config.cupons) ? config.cupons : CUPONS_PADRAO;
+    const vistos = new Set();
+    const lista = [];
+    for (const item of bruto) {
+      const codigo = normalizarCodigo(item);
+      if (!codigo || vistos.has(codigo)) continue;
+      vistos.add(codigo);
+      lista.push(codigo);
+    }
+    return lista;
+  }
+
+  /** como o jogo devolve o motivo da recusa, traduzido para uma etiqueta curta */
+  const CUPOM_ROTULO = {
+    ok: 'resgatado',
+    'ja-usado': 'já usado nesta conta',
+    expirado: 'cupom expirado',
+    encerrado: 'promoção encerrada',
+    invalido: 'código inválido',
+    'sem-login': 'precisa estar logado',
+    erro: 'erro no resgate',
+  };
+
   function fmtData(ms) {
     const n = Number(ms || 0);
     if (!n) return '—';
@@ -137,6 +182,10 @@
 
     const herois = (Array.isArray(bruto.herois) ? bruto.herois : []).filter((item) => item && typeof item === 'object');
     const heroisLidos = herois.filter((item) => item.nome);
+    const cupons = bruto.cupons && typeof bruto.cupons === 'object' ? bruto.cupons : {};
+    const listaCupons = cuponsDaConfig();
+    const cuponsOk = listaCupons.filter((codigo) => cupons[codigo] && cupons[codigo].r === 'ok');
+    const cuponsPendentes = listaCupons.filter((codigo) => !(cupons[codigo] && cupons[codigo].r === 'ok'));
     const itens = (Array.isArray(bruto.itens) ? bruto.itens : []).filter((item) => item && typeof item === 'object');
     const itensLidos = itens.filter((item) => item.nome);
     const itensSupremos = itensLidos.filter((item) => Number(item.r) === 6);
@@ -169,6 +218,11 @@
       fonte: contagens.fonte || '',
       miticos,
       supremos,
+      cupons,
+      cuponsTotal: listaCupons.length,
+      cuponsOk,
+      cuponsPendentes,
+      cuponsEm: Number(bruto.cuponsEm) || 0,
       herois,
       heroisLidos,
       heroisComErro: herois.length - heroisLidos.length,
@@ -216,6 +270,8 @@
         return !!registro.atualizadoEm && Date.now() - registro.atualizadoEm > SETE_DIAS;
       case 'sem-uid':
         return !registro.uid;
+      case 'sem-cupons':
+        return registro.cuponsPendentes.length > 0;
       default:
         return true;
     }
@@ -474,6 +530,35 @@
       );
     }
 
+    if (registro.cuponsTotal) {
+      blocos.push(
+        h(
+          'div',
+          { class: 'audit-cupons' },
+          h('span', {
+            class: 'audit-herois-titulo',
+            text:
+              `Cupons (${registro.cuponsOk.length}/${registro.cuponsTotal} resgatados)` +
+              (registro.cuponsEm ? ' · última rodada em ' + fmtData(registro.cuponsEm) : ''),
+          }),
+          h(
+            'div',
+            { class: 'audit-cupons-lista' },
+            ...cuponsDaConfig().map((codigo) => {
+              const dado = registro.cupons[codigo];
+              const r = dado ? dado.r : 'pendente';
+              const rotulo = dado ? CUPOM_ROTULO[r] || r : 'ainda não tentado nesta conta';
+              return h('span', {
+                class: 'audit-cupom is-' + r,
+                title: rotulo + (dado && dado.msg ? ' — ' + dado.msg : '') + (dado && dado.em ? ' (' + fmtData(dado.em) + ')' : ''),
+                text: (r === 'ok' ? '✓ ' : r === 'pendente' ? '· ' : '✕ ') + codigo,
+              });
+            }),
+          ),
+        ),
+      );
+    }
+
     if (registro.itensLidos.length) {
       blocos.push(
         h(
@@ -592,6 +677,15 @@
           { class: 'audit-cell-conta' },
           h('b', { text: registro.nick || '(sem nick)' }),
           h('small', { text: registro.email || '(sem e-mail salvo)' }),
+          registro.cuponsTotal
+            ? h('span', {
+                class: 'audit-cupom-tag' + (registro.cuponsPendentes.length ? ' is-faltando' : ' is-completo'),
+                title: registro.cuponsPendentes.length
+                  ? 'Faltam: ' + registro.cuponsPendentes.join(', ')
+                  : 'Todos os cupons conhecidos já foram resgatados nesta conta',
+                text: '🎟 ' + registro.cuponsOk.length + '/' + registro.cuponsTotal,
+              })
+            : null,
         ),
         h('td', null, selo(registro.categoria)),
         h('td', null, celulaContagem(registro.miticos, registro)),
@@ -653,10 +747,17 @@
         : `↻ Auditar ${estado.selecionados.size || ''} selecionada(s)`.replace('  ', ' ');
     }
     if (el.btnLimparSel) el.btnLimparSel.disabled = estado.selecionados.size === 0 || !!estado.fila;
+    if (el.btnCupons) {
+      el.btnCupons.disabled = estado.selecionados.size === 0 || !!estado.fila;
+      const quantos = cuponsDaConfig().length;
+      el.btnCupons.textContent = `🎟 Resgatar cupons ${estado.selecionados.size || ''}`.replace('  ', ' ') + ` (${quantos})`;
+      el.btnCupons.title = `Tenta nos selecionados só os cupons que ainda não foram resgatados (lista com ${quantos})`;
+    }
+    if (el.cuponsQtd) el.cuponsQtd.textContent = String(cuponsDaConfig().length);
     if (el.btnCancelarFila) el.btnCancelarFila.hidden = !estado.fila;
     if (el.filaStatus) {
       el.filaStatus.textContent = estado.fila
-        ? `auditando ${estado.fila.passo}/${estado.fila.total}` +
+        ? `${estado.fila.acao === 'cupons' ? 'resgatando' : 'auditando'} ${estado.fila.passo}/${estado.fila.total}` +
           (estado.fila.paralelas > 1 ? ` (${estado.fila.ativas} em paralelo)` : '') +
           `: ${[...estado.fila.atual].join(', ')}` +
           (estado.fila.falhas ? ` · ${estado.fila.falhas} falha(s)` : '')
@@ -983,8 +1084,12 @@
     return ficha;
   }
 
-  /** abre a conta numa aba, espera o login e audita; devolve a ficha lida */
-  async function auditarUmaConta(registro, { fecharAba: deveFechar, avisar }) {
+  /**
+   * Abre (ou reaproveita) a aba da conta, entra no jogo e espera o login. Depois
+   * entrega a webview para o trabalho pedido (auditar, resgatar cupons…) e, se for
+   * o caso, fecha a aba. A reserva é liberada mesmo quando algo falha.
+   */
+  async function comContaAberta(registro, { fecharAba: deveFechar, avisar }, trabalho) {
     const grade = window.__viGrade;
     if (!grade) throw new Error('a grade do launcher não respondeu');
 
@@ -1019,8 +1124,7 @@
         avisar?.(`atenção: a aba ${aba} logou como ${String(uid).slice(0, 8)}…, não ${String(registro.uid).slice(0, 8)}…`);
       }
 
-      const ficha = await lerContaDaAba(webview);
-      await window.launcher.viMerge([ficha]);
+      const ficha = await trabalho(webview, aba, uid);
 
       if (deveFechar) {
         await grade.fecharAba(aba);
@@ -1032,10 +1136,39 @@
     }
   }
 
-  async function auditarSelecionadas() {
+  /** audita a conta (perfil + heróis + itens) e grava */
+  function auditarUmaConta(registro, opcoes) {
+    return comContaAberta(registro, opcoes, async (webview) => {
+      const ficha = await lerContaDaAba(webview);
+      await window.launcher.viMerge([ficha]);
+      return ficha;
+    });
+  }
+
+  /** roda só os cupons que faltam nesta conta (passa cupom novo nas contas antigas) */
+  function cuponsNaConta(registro, opcoes) {
+    return comContaAberta(registro, opcoes, async (webview) => {
+      const lista = cuponsDaConfig();
+      if (!lista.length) throw new Error('nenhum cupom na lista do launcher');
+      const ficha = await webview.executeJavaScript(
+        '(window.__viAuditor && window.__viAuditor.resgatarCuponsAgora) ? window.__viAuditor.resgatarCuponsAgora(' +
+          JSON.stringify(lista) +
+          ') : null',
+        true,
+      );
+      if (!ficha) throw new Error('a aba não tem o auditor (página fora do Valor Idle?)');
+      if (ficha.erro) throw new Error(ficha.erro);
+      await window.launcher.viMerge([ficha]);
+      return ficha;
+    });
+  }
+
+  async function rodarFila(acao) {
     if (estado.fila) return toast('Já existe uma fila rodando', 'erro');
     const chaves = [...estado.selecionados];
     if (!chaves.length) return toast('Selecione as contas primeiro (ou use “selecionar todas”)', 'erro');
+    const comCupons = acao === 'cupons';
+    const trabalhar = comCupons ? cuponsNaConta : auditarUmaConta;
 
     const fecharAbas = !el.fecharAbas || el.fecharAbas.checked;
     const porChave = new Map(normalizados().map((registro) => [registro.chave, registro]));
@@ -1057,6 +1190,7 @@
       ativas: 0,
       atual: new Set(),
       paralelas,
+      acao: comCupons ? 'cupons' : 'auditar',
       cancelar: false,
     };
     estado.filaResumo = '';
@@ -1075,7 +1209,7 @@
         atualizarSelecao();
 
         try {
-          await auditarUmaConta(registro, {
+          await trabalhar(registro, {
             fecharAba: fecharAbas,
             avisar: (texto) => toast(texto, 'erro'),
           });
@@ -1098,7 +1232,8 @@
     await Promise.all(Array.from({ length: paralelas }, trabalhador));
 
     const resumo =
-      `fila: ${auditadas}/${alvos.length} auditada(s)${falhas ? `, ${falhas} falha(s)` : ''}` +
+      `fila: ${auditadas}/${alvos.length} ${comCupons ? 'com cupons rodados' : 'auditada(s)'}` +
+      `${falhas ? `, ${falhas} falha(s)` : ''}` +
       (paralelas > 1 ? ` · ${paralelas} abas ao mesmo tempo` : '');
     estado.fila = null;
     estado.filaResumo = resumo;
@@ -1294,7 +1429,7 @@
     const cabecalho = [
       'nick', 'email', 'status', 'veredito', 'miticos_itens', 'miticos_herois',
       'supremos_itens', 'supremos_herois', 'herois_supremos', 'herois_miticos',
-      'uid', 'criada_em', 'atualizada_em',
+      'uid', 'cupons', 'cupons_faltando', 'criada_em', 'atualizada_em',
     ];
     const linhas = normalizados().map((registro) => {
       const supremos = registro.heroisLidos.filter((heroi) => Number(heroi.r) === 6).map((heroi) => heroi.nome);
@@ -1311,6 +1446,8 @@
         supremos.join(' | '),
         miticos.join(' | '),
         registro.uid,
+        registro.cuponsTotal ? registro.cuponsOk.length + '/' + registro.cuponsTotal : '',
+        registro.cuponsPendentes.join(' | '),
         registro.criadoEm ? new Date(registro.criadoEm).toISOString() : '',
         registro.atualizadoEm ? new Date(registro.atualizadoEm).toISOString() : '',
       ].map(ESCAPE_CSV).join(';');
@@ -1409,7 +1546,32 @@
     estado.selecionados.clear();
     render();
   });
-  el.btnAuditar?.addEventListener('click', () => void auditarSelecionadas());
+  el.btnAuditar?.addEventListener('click', () => void rodarFila('auditar'));
+  el.btnCupons?.addEventListener('click', () => void rodarFila('cupons'));
+  el.btnCuponsEditor?.addEventListener('click', () => {
+    const aberto = el.cuponsEditor.hidden;
+    el.cuponsEditor.hidden = !aberto;
+    if (aberto && el.cuponsTexto) el.cuponsTexto.value = cuponsDaConfig().join('\n');
+  });
+  el.btnCuponsFechar?.addEventListener('click', () => {
+    el.cuponsEditor.hidden = true;
+  });
+  el.btnCuponsSalvar?.addEventListener('click', async () => {
+    const lista = String(el.cuponsTexto?.value || '')
+      .split(/[\s,;]+/)
+      .map(normalizarCodigo)
+      .filter(Boolean);
+    const semDuplicar = [...new Set(lista)];
+    if (!semDuplicar.length) return toast('Nenhum cupom válido na lista (4 a 24 letras/números)', 'erro');
+    try {
+      config = await window.launcher.setConfig({ cupons: semDuplicar });
+    } catch (err) {
+      return toast('Não consegui salvar os cupons: ' + (err && err.message), 'erro');
+    }
+    if (el.cuponsQtd) el.cuponsQtd.textContent = String(semDuplicar.length);
+    render();
+    toast(semDuplicar.length + ' cupom(ns) na lista do launcher');
+  });
   el.btnCancelarFila?.addEventListener('click', () => {
     if (!estado.fila) return;
     estado.fila.cancelar = true;

@@ -51,6 +51,8 @@ PIW-QOL) e recebe o resultado no painel — sem Tampermonkey e sem copiar arquiv
 | **■ Parar** (em cada conta) | Audita a conta de novo (itens, heróis, contagens) e **só então** fecha a aba dela |
 | **Filtro de leitura** | Isola quem auditar: sem itens lidos, sem heróis lidos, nunca auditadas, dados com +7 dias, sem uid |
 | **Selecionar todas** | Marca o que está filtrado; a seleção **soma** ao trocar de filtro, então dá para montar o lote em etapas |
+| **🎟 lista (N)** | Edita a lista de cupons do launcher (ela é enviada ao auditor em cada rodada) |
+| **🎟 Resgatar cupons** | Passa **só os cupons que faltam** nas contas selecionadas — sem reauditar perfil/heróis/itens |
 | **abas ao mesmo tempo** | Quantas contas auditar em paralelo, **sem limite** (padrão 1). O launcher reusa abas livres e cria as que faltarem |
 | **↻ Auditar selecionadas** | Fila: cada conta numa aba própria — entra, audita, grava e fecha a aba (opcional) |
 | **■ Parar fila** | Interrompe a fila depois da conta que está rodando |
@@ -64,6 +66,13 @@ O fluxo de auditoria em massa é: filtrar (ex.: *Ainda sem itens lidos*), **sele
 repetir com outro filtro se quiser, escolher **quantas abas ao mesmo tempo** e **Auditar
 selecionadas**. A fila mostra o progresso (`auditando 3/20 (4 em paralelo): Nick…`) e o
 resultado (`fila: 20/20 auditada(s) · 4 abas ao mesmo tempo`).
+
+Cada conta guarda **o que já resgatou**: o painel mostra `🎟 8/10` na linha e, na ficha, os 10
+cupons com o resultado de cada um (`✓ resgatado`, `✕ já usado nesta conta`, `✕ código
+inválido`, `· ainda não tentado`). O filtro **Faltam cupons** isola as contas antigas que ainda
+não pegaram tudo, e **🎟 Resgatar cupons** roda a lista nelas — pulando o que já foi resgatado,
+então um cupom novo só é tentado onde ele realmente falta. A lista fica no `config.json`
+(`cupons`), editável pelo botão **🎟 lista (N)**.
 
 Sobre o paralelismo: o campo **não tem teto** — pedindo 20, ele abre 20. Cada aba é um
 navegador inteiro, então o limite prático é a memória da máquina (acima de 12 o painel avisa).

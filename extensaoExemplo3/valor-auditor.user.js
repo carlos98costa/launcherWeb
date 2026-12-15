@@ -28,6 +28,61 @@
   var MAR = { ativo: 0, i: 0, n: 4, gap: 15, sairTry: 0, ultimo: '' };
   var saida = [];
   // Credenciais ficam em texto puro no armazenamento local deste navegador.
+  /* ---------- cupons: o que cada conta já resgatou ----------
+     O jogo normaliza o cupom (postCodeNorm: maiúsculas, só letras/números, 4 a 24) e devolve
+     o motivo da recusa como erro na chamada ('mk code'). Aqui a gente guarda, por código, o
+     resultado de cada tentativa — assim uma conta antiga só tenta o que ainda não foi resgatado. */
+  var CUPOM_REGRAS = [
+    ['ja-usado', /j[aá]\s*(foi\s*)?(usad|utiliz|resgat|peg)/i],
+    ['expirado', /expir/i],
+    ['encerrado', /encerrad|acabou|esgotad|indispon|limite atingido/i],
+    ['invalido', /inv[aá]lid|n[aã]o existe|n[aã]o encontrad|n[aã]o reconhec/i],
+    ['sem-login', /entre na conta|login|sess/i]
+  ];
+
+  function normalizarCupom(c) {
+    var s = String(c == null ? '' : c).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return s.length >= 4 && s.length <= 24 ? s : '';
+  }
+
+  function classificarCupom(msg) {
+    var i;
+    for (i = 0; i < CUPOM_REGRAS.length; i++) if (CUPOM_REGRAS[i][1].test(msg)) return CUPOM_REGRAS[i][0];
+    return 'erro';
+  }
+
+  /** códigos já anotados para esta conta (chave: e-mail), lidos do próprio registro */
+  function cuponsDoRegistro(email) {
+    try {
+      var registros = JSON.parse(localStorage.getItem('vi_auditoria') || '[]');
+      var achou = registros.find(function (x) { return x && x.email === email; });
+      if (achou && achou.cupons && typeof achou.cupons === 'object') return achou.cupons;
+    } catch (e) {}
+    return {};
+  }
+
+  /**
+   * Tenta os cupons da lista que ainda não foram resgatados com sucesso nesta conta.
+   * Devolve o mapa completo (código → {r, msg, em}) para guardar no registro.
+   */
+  async function resgatarCupons(V, lista, jaFeitos) {
+    var feitos = Object.assign({}, jaFeitos || {}), tentados = 0, novos = 0, i, code, erro, r;
+    for (i = 0; i < lista.length; i++) {
+      code = normalizarCupom(lista[i]);
+      if (!code) continue;
+      if (feitos[code] && feitos[code].r === 'ok') continue;
+      tentados += 1;
+      erro = null;
+      try { await V.mkCall('code', { code: code }); } catch (e) { erro = (e && e.message) || String(e); }
+      r = erro ? classificarCupom(erro) : 'ok';
+      feitos[code] = { r: r, msg: erro ? String(erro).slice(0, 140) : null, em: Date.now() };
+      if (r === 'ok') novos += 1;
+      out('cupom ' + code + ': ' + (r === 'ok' ? 'aceito' : r + (erro ? ' (' + erro + ')' : '')));
+      await wait(600);
+    }
+    return { cupons: feitos, tentados: tentados, novos: novos };
+  }
+
   function salvarRegistro(c, dados) {
     var registros = JSON.parse(localStorage.getItem('vi_auditoria') || '[]');
     var pos = registros.findIndex(function (x) { return x.email === c.email; });
@@ -506,6 +561,8 @@
     var V = window.__VI;
     if (!V || !V.ACCT().user) { out('sem sessão'); return null; }
     var uid = V.ACCT().user.uid, g, i;
+    var emailConta = V.ACCT().user.email || '';
+    var cupons = null;
     if (soLeitura) {
       /* fechar a aba de uma conta: só leitura, nada de resgatar de novo */
       out('auditando a conta ' + uid.slice(0, 8) + ' (sem resgatar nada)…');
@@ -517,8 +574,14 @@
     var so = ['dc', 'ig', 'tt', 'x'];
     for (g = 0; g < so.length; g++) { try { await V.mkCall('social', { k: so[g] }); } catch (e) { P('social ' + so[g] + ': ' + (e && e.message)); } await wait(400); }
     try { await V.mkCall('login', {}); } catch (e) {}
-    var codes = (cfg.codes || '').split(/\s+/).filter(Boolean);
-    for (i = 0; i < codes.length; i++) { try { await V.mkCall('code', { code: codes[i] }); } catch (e) { P('code ' + codes[i] + ': ' + (e && e.message)); } await wait(600); }
+    var antes = cuponsDoRegistro(emailConta);
+    var pendentes = (cfg.codes || '').split(/\s+/).filter(Boolean).filter(function (c) {
+      var n = normalizarCupom(c);
+      return n && !(antes[n] && antes[n].r === 'ok');
+    });
+    out('cupons: ' + pendentes.length + ' a tentar (de ' + (cfg.codes || '').split(/\s+/).filter(Boolean).length + ' conhecidos)');
+    var cupons = await resgatarCupons(V, pendentes, antes);
+    cupons = cupons.cupons;
 
     await pegarCorreio(V);
     try { await V.mkSync(); } catch (e) {}
@@ -638,6 +701,7 @@
       herois: heroes.lista,
       itens: itens.lista,
       itensInventario: itens.inventario,
+      cupons: cupons || cuponsDoRegistro(emailConta),
       erroItens: itens.erro || null,
       divergenciaHerois: heroes.divergencia,
       avaliacaoDisponivel: !!(mit && supPerfil) || heroes.lista.length > 0
@@ -727,8 +791,9 @@
         erroItens: res.erroItens || null,
         divergencia: res.divergenciaHerois || null,
         erroPerfil: res.erroPerfil || null,
+        cupons: res.cupons || null,
         detalhesSupremos: res.sup
-      } : { status: 'avaliação indisponível', erroAvaliacao: (res && (res.erroPerfil || res.erro)) || 'sem dados do perfil nem heróis' });
+      } : { status: 'avaliação indisponível', cupons: (res && res.cupons) || null, erroAvaliacao: (res && (res.erroPerfil || res.erro)) || 'sem dados do perfil nem heróis' });
     } catch (e) { MAR.ativo = 0; marSave(); out('PARADO: falha ao salvar resultado: ' + e.message); return; }
     if (res && res.supremo) { salvar(c, res); out('✔ BOA — salva em vi_boas'); } else out(res && res.parcial ? '? sem veredito (avaliação parcial)' : '✘ descartada');
     MAR.i++; marSave();
@@ -819,6 +884,7 @@
         erroItens: res.erroItens || null,
         divergencia: res.divergenciaHerois || null,
         erroPerfil: res.erroPerfil || null,
+        cupons: res.cupons || cuponsDoRegistro(emailConta),
         detalhesSupremos: res.sup
       };
       var usuario = V.ACCT().user;
@@ -827,6 +893,35 @@
       bicho.atualizadoEm = Date.now();
       try { salvarRegistro(identidade, bicho); } catch (e) { P('salvar auditoria final: ' + (e && e.message)); }
       return Object.assign({ uid: uid, email: identidade.email, nick: identidade.nick }, bicho);
+    },
+    /**
+     * Rodada de cupons: tenta só os códigos que ainda não foram resgatados nesta conta.
+     * Serve para passar cupom novo nas contas antigas sem reauditar tudo.
+     * lista: texto (quebrado por espaço) ou array; vazio = usa os cupons do painel do auditor.
+     */
+    resgatarCuponsAgora: async function (lista) {
+      var V = window.__VI;
+      if (!V || !V.ACCT || !V.ACCT().user) return { erro: 'sem sessão nesta aba' };
+      var uid = V.ACCT().user.uid, usuario = V.ACCT().user;
+      var emailConta = usuario.email || '';
+      var texto = Array.isArray(lista) ? lista.join(' ') : String(lista || cfg.codes || '');
+      var codes = texto.split(/\s+/).filter(Boolean);
+      if (!codes.length) return { erro: 'nenhum cupom informado' };
+
+      var antes = cuponsDoRegistro(emailConta);
+      var r;
+      try {
+        r = await resgatarCupons(V, codes, antes);
+      } catch (e) {
+        return { erro: String((e && e.message) || e) };
+      }
+
+      var identidade = { email: emailConta, nick: usuario.name || usuario.nick || '', uid: uid };
+      var bicho = { cupons: r.cupons, cuponsEm: Date.now(), atualizadoEm: Date.now() };
+      try { salvarRegistro(identidade, bicho); } catch (e) { P('salvar cupons: ' + (e && e.message)); }
+      out('cupons desta conta: ' + Object.keys(r.cupons).filter(function (k) { return r.cupons[k].r === 'ok'; }).length
+        + ' resgatado(s) · ' + r.tentados + ' tentado(s) agora');
+      return Object.assign({ uid: uid, email: emailConta, nick: identidade.nick, tentadosAgora: r.tentados, cuponsNovos: r.novos }, bicho);
     },
     abrirPainel: function () { painel(); }
   };

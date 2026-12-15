@@ -59,6 +59,18 @@ module.exports = {
     ],
     divergencia: null,
     erroPerfil: null,
+    cupons: {
+      BETA2ON: { r: 'ok', em: Date.now() - 5 * 3600e3 },
+      VALOR2MIL: { r: 'ok', em: Date.now() - 5 * 3600e3 },
+      ISATEAMO: { r: 'ja-usado', msg: 'Esse cupom já foi usado.', em: Date.now() - 5 * 3600e3 },
+      BETALINDO: { r: 'ok', em: Date.now() - 5 * 3600e3 },
+      VALOR: { r: 'ok', em: Date.now() - 5 * 3600e3 },
+      BETACHINA: { r: 'ok', em: Date.now() - 5 * 3600e3 },
+      BETASABADO: { r: 'ok', em: Date.now() - 5 * 3600e3 },
+      BETALEGAL: { r: 'ok', em: Date.now() - 5 * 3600e3 },
+      BETA3K: { r: 'invalido', msg: 'Código inválido.', em: Date.now() - 5 * 3600e3 },
+    },
+    cuponsEm: Date.now() - 5 * 3600e3,
   },
   {
     email: 'amanda.rocha.4jpuz3sflw@buslink24.com',
@@ -120,6 +132,8 @@ module.exports = {
     criadoEm: agora(-30*60e3),
     atualizadoEm: agora(-29*60e3),
     uid: 'UID_JOSE',
+    cupons: { BETA2ON: { r: 'ok', em: Date.now() - 6 * 3600e3 }, VALOR2MIL: { r: 'ok', em: Date.now() - 6 * 3600e3 }, ISATEAMO: { r: 'ok', em: Date.now() - 6 * 3600e3 }, BETALINDO: { r: 'ok', em: Date.now() - 6 * 3600e3 }, VALOR: { r: 'ok', em: Date.now() - 6 * 3600e3 }, BETACHINA: { r: 'ok', em: Date.now() - 6 * 3600e3 }, BETASABADO: { r: 'ok', em: Date.now() - 6 * 3600e3 }, BETALEGAL: { r: 'ok', em: Date.now() - 6 * 3600e3 }, BETA3K: { r: 'ok', em: Date.now() - 6 * 3600e3 }, BEMVINDOVLAD: { r: 'ok', em: Date.now() - 6 * 3600e3 } },
+    cuponsEm: agora(-6 * 3600e3),
   },
 ],
 };

@@ -109,5 +109,14 @@ assert.strictEqual(juntos.herois[1].atributos.atk.valor, 500);
 const semPerder = mesclarRegistro(leituraPior, comAtributos);
 assert.strictEqual(semPerder.herois[0].atributos.atk.valor, 412, 'a versão mais nova (com atributos) vence');
 
+// 12) cupons: mapa por código, sem perder o que já foi resgatado
+const comCupons = { email: 'z@z', atualizadoEm: 10, cupons: { BETA3K: { r: 'ok', em: 1 }, VALOR: { r: 'ja-usado', msg: 'já foi usado', em: 2 } } };
+const cuponsNovos = { email: 'z@z', atualizadoEm: 20, cupons: { VALOR: { r: 'ok', em: 3 }, BEMVINDOVLAD: { r: 'ok', em: 3 } } };
+const mapaCupons = mesclarRegistro(comCupons, cuponsNovos).cupons;
+assert.deepStrictEqual(Object.keys(mapaCupons).sort(), ['BEMVINDOVLAD', 'BETA3K', 'VALOR'], 'junta os códigos dos dois lados');
+assert.strictEqual(mapaCupons.VALOR.r, 'ok', 'no código repetido vence o resultado mais novo');
+assert.strictEqual(mapaCupons.BETA3K.r, 'ok', 'cupom antigo continua no arquivo');
+assert.ok(!mesclarRegistro({ email: 'z@z' }, { email: 'z@z', cupons: null }).cupons, 'sem cupons não inventa mapa');
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('OK: store da auditoria — import idempotente, dedupe por uid/e-mail, heróis preservados, versão mais nova vence, remoção e recuperação de arquivo corrompido');

@@ -1045,6 +1045,93 @@ body[data-view="audit"] #grid {
   box-shadow: 0 0 0 2px rgba(230, 184, 0, 0.12);
 }
 
+.audit-cupons-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.audit-cupons-editor textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 6px 8px;
+  border: 1px solid #242424;
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.audit-cupons-editor-acoes {
+  display: flex;
+  gap: 8px;
+}
+
+.audit-cupom-tag {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border: 1px solid #242424;
+  border-radius: 999px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.audit-cupom-tag.is-completo {
+  border-color: rgba(89, 217, 140, 0.4);
+  color: #59d98c;
+}
+
+.audit-cupom-tag.is-faltando {
+  border-color: rgba(230, 184, 0, 0.4);
+  color: var(--accent);
+}
+
+.audit-cupons {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audit-cupons-lista {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.audit-cupom {
+  padding: 1px 6px;
+  border: 1px solid #1e1e1e;
+  border-radius: 5px;
+  background: #0d0d0d;
+  font-size: 10.5px;
+  color: #6d6d6d;
+}
+
+.audit-cupom.is-ok {
+  border-color: rgba(89, 217, 140, 0.4);
+  color: #59d98c;
+}
+
+.audit-cupom.is-ja-usado,
+.audit-cupom.is-encerrado,
+.audit-cupom.is-expirado {
+  color: #8a8a8a;
+}
+
+.audit-cupom.is-invalido,
+.audit-cupom.is-erro,
+.audit-cupom.is-sem-login {
+  border-color: rgba(217, 74, 87, 0.35);
+  color: #ff8f98;
+}
+
 .audit-bulk {
   display: flex;
   align-items: center;

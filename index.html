@@ -127,6 +127,7 @@
         <option value="nunca">Nunca auditadas</option>
         <option value="desatualizadas">Dados com mais de 7 dias</option>
         <option value="sem-uid">Sem uid (criação não confirmada)</option>
+        <option value="sem-cupons">Faltam cupons</option>
       </select>
     </div>
 
@@ -135,6 +136,8 @@
       <button id="btnAuditAuditar" class="btn-mini primary" type="button" title="Audita as contas selecionadas, uma por aba">↻ Auditar selecionadas</button>
       <button id="btnAuditCancelarFila" class="btn-mini" type="button" title="Interromper a fila depois da conta atual" hidden>■ Parar fila</button>
       <button id="btnAuditLimparSel" class="btn-mini" type="button" title="Limpar a seleção">Limpar seleção</button>
+      <button id="btnAuditCupons" class="btn-mini" type="button">🎟 Resgatar cupons</button>
+      <button id="btnAuditCuponsEditor" class="btn-mini" type="button" title="Editar a lista de cupons do launcher">🎟 lista (<span id="auditCuponsQtd">10</span>)</button>
       <label class="audit-bulk-check" title="Quantas contas auditar ao mesmo tempo. Sem limite: o launcher cria as abas que faltarem.">
         <input type="number" id="auditParalelas" class="audit-num" min="1" step="1" value="1" aria-label="Quantas abas ao mesmo tempo" />
         <span>abas ao mesmo tempo (sem limite)</span>
@@ -144,6 +147,15 @@
         <span>fechar a aba ao terminar cada conta</span>
       </label>
       <span id="auditFilaStatus" class="audit-run-status"></span>
+    </div>
+
+    <div id="auditCuponsEditor" class="audit-cupons-editor" hidden>
+      <label for="auditCuponsTexto">Cupons que o launcher tenta resgatar (um por linha ou separados por vírgula). Contas antigas só tentam o que falta.</label>
+      <textarea id="auditCuponsTexto" spellcheck="false" rows="5"></textarea>
+      <div class="audit-cupons-editor-acoes">
+        <button id="btnAuditCuponsSalvar" class="btn-mini primary" type="button">Salvar lista</button>
+        <button id="btnAuditCuponsFechar" class="btn-mini" type="button">Fechar</button>
+      </div>
     </div>
 
     <div class="audit-run">
