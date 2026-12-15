@@ -1,0 +1,308 @@
+/** Testes do valor-auto.js: os 4 interruptores (baú, equipar itens, equipar equipe, ovo). */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelho: 0 }, ovoPronto = false, ec = 0, inc: incIni = [], eg = 0, incMax = null, cartas = [], cupons = {}, codesSalvos = null, itens = [], vendaRecusada = false, bauDaItem = false } = {}) {
+  let bandeja = ec, ovosRaros = eg;
+  const inc = incIni.map((x) => ({ ...x }));
+  const maxInc = incMax == null ? incIni.length : incMax;
+  const log = { mk: [], rk: [], cliques: [], intervalos: [], timeouts: [], outros: [], vendas: [] };
+  const estado = { dchests: [], items: itens.map((x) => ({ ...x })) };
+  // imita a delegação do jogo: change em [data-chg="sellItemR"] grava o filtro; clique em [data-act="sellItems"]
+  // vende !eq && !lk && !rf && r <= filtro (mesma regra do ACT.sellItems do jogo)
+  const jogo = { sellItemR: 0 };
+  const aoMudar = (el) => { if (el['data-chg'] === 'sellItemR') jogo.sellItemR = +el.value; };
+  const aoClicar = (el) => {
+    if (el['data-act'] !== 'sellItems') return;
+    const lim = jogo.sellItemR;
+    const vende = estado.items.filter((t) => !t.eq && !t.lk && !(Number.isInteger(t.rf) && t.rf > 0) && t.r <= lim);
+    log.vendas.push({ lim, ids: vende.map((t) => t.id) });
+    log.cliques.push('venda');
+    if (!vendaRecusada) estado.items = estado.items.filter((t) => !vende.includes(t));
+  };
+  const caixa = cartas.map((c) => ({ ...c }));
+  const caixas = {};
+  const mem = salvo ? { 'vi-auto-interruptores': JSON.stringify(salvo) } : {};
+  if (codesSalvos != null) mem.vi_codes = codesSalvos;
+  const filho = () => ({ style: {}, children: [], appendChild(c) { this.children.push(c); }, setAttribute(k, v) { this[k] = v; }, addEventListener(ev, fn) { this['on' + ev] = fn; }, textContent: '', dispatchEvent(ev) { if (ev.type === 'change') aoMudar(this); }, click() { aoClicar(this); }, remove() { this.removido = true; } });
+  const body = filho();
+  const V = {
+    ACCT: () => ({ user: { uid: 'u1' } }),
+    S: () => estado,
+    read: async () => ({ chests: { ...baus } }),
+    mkCall: async (n, a) => {
+      if (n === 'chest') { log.mk.push(a.k + ':' + a.n); if (bauDaItem) for (let i = 0; i < a.n; i++) estado.items.push({ id: 100 + i, r: 2 }); return { res: Array.from({ length: a.n }, () => ({ sold: false, obj: { r: 2 } })) }; }
+      log.outros.push(n + (a && a.k ? ':' + a.k : '') + (a && a.code ? ':' + a.code : '') + (a && a.id != null ? ':' + a.id : ''));
+      if (n === 'post') return { post: caixa.map((c) => ({ ...c })) };
+      if (n === 'postGet') { const c = caixa.find((x) => x.id === a.id); if (c) c.got = true; return {}; }
+      if (n === 'code') { const r = cupons[a.code] || 'ok'; if (r !== 'ok') throw new Error(r); return {}; }
+      return {};
+    },
+    rkCall: async (n, a) => {
+      log.rk.push(a.op + (a.n ? ':' + a.n : '') + (a.op === 'hatch' ? ':' + a.i : ''));
+      const pt = () => ({ now: 100, next: { comum: ovoPronto ? 50 : 999 }, inc: inc.map((x) => ({ ...x })), incMax: maxInc, eg: ovosRaros, ec: bandeja });
+      if (a.op === 'open') { bandeja -= a.n; return { pt: pt() }; }
+      if (a.op === 'egg') { bandeja += 1; return { pt: pt() }; }
+      if (a.op === 'hatch') { inc.splice(a.i, 1); return { pt: pt() }; }
+      if (a.op === 'inc') { ovosRaros -= 1; inc.push({ ok: false, end: 9999 }); return { pt: pt() }; }
+      return { pt: pt() };
+    },
+    mkSync: async () => {}, renderTop() {}, renderPanel() {},
+  };
+  const doc = {
+    body,
+    createElement: () => filho(),
+    createTextNode: (t) => ({ t }),
+    querySelector: (sel) => {
+      const m = /data-act="(\w+)"/.exec(sel);
+      return m ? { click() { log.cliques.push(m[1]); } } : null;
+    },
+  };
+  const ctx = {
+    window: { __VI: V },
+    document: doc,
+    localStorage: { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = v; } },
+    console: { log() {} },
+    Date, Promise, JSON, Number, Event: class { constructor(type, o) { this.type = type; this.bubbles = !!(o && o.bubbles); } },
+    setTimeout: (fn, ms) => { log.timeouts.push({ fn, ms }); return setTimeout(fn, 0); },
+    setInterval: (fn, ms) => { log.intervalos.push({ fn, ms }); return 0; },
+  };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/valor-auto.js', 'utf8'), ctx);
+  const checks = () => (body.children[0] ? body.children[0].children : []).flatMap((c) => c.children || []).filter((c) => c['data-vi-auto']);
+  const seletor = () => (body.children[0] ? body.children[0].children : []).flatMap((c) => c.children || []).find((c) => c['data-vi-auto-ate']);
+  return { cfg: ctx.window.__AUTO, log, mem, checks, body, estado, seletor };
+}
+const pausa = () => new Promise((z) => setTimeout(z, 40));
+const varrerBaus = async (t) => { t.log.intervalos.find((x) => x.ms === 30000).fn(); await pausa(); };
+
+test('tudo ligado por padrão: abre baú, depois equipa equipe e itens', async () => {
+  const t = montar();
+  await pausa(); await pausa();
+  assert.deepEqual(t.log.mk, ['branco:3']);
+  assert.deepEqual(t.log.cliques, ['bestTeam', 'bestItems']);
+});
+
+test('o painel mostra os 9 interruptores', () => {
+  const t = montar();
+  assert.deepEqual(t.checks().map((c) => c['data-vi-auto']), ['baus', 'equiparItens', 'equiparEquipe', 'ovos', 'incubadora', 'diario', 'correio', 'cupons', 'limpar']);
+  assert.deepEqual(t.checks().filter((c) => !c.checked).map((c) => c['data-vi-auto']), ['cupons'], 'só os cupons nascem desligados');
+});
+
+test('interruptor de baú desligado: não abre nada no ciclo de 30 s', async () => {
+  const t = montar({ salvo: { baus: false } });
+  await pausa(); await pausa();
+  t.log.mk.length = 0;
+  await varrerBaus(t);
+  assert.deepEqual(t.log.mk, []);
+});
+
+test('só itens ligado: clica em bestItems e não em bestTeam', async () => {
+  const t = montar({ salvo: { equiparEquipe: false } });
+  await pausa(); await pausa();
+  assert.deepEqual(t.log.cliques, ['bestItems']);
+});
+
+test('só equipe ligada: clica em bestTeam e não em bestItems', async () => {
+  const t = montar({ salvo: { equiparItens: false } });
+  await pausa(); await pausa();
+  assert.deepEqual(t.log.cliques, ['bestTeam']);
+});
+
+test('equipar desligado nos dois: abre baú mas não clica em nada', async () => {
+  const t = montar({ salvo: { equiparItens: false, equiparEquipe: false } });
+  await pausa(); await pausa();
+  assert.deepEqual(t.log.mk, ['branco:3']);
+  assert.deepEqual(t.log.cliques, []);
+});
+
+test('ovo: ligado coleta o ovo pronto; desligado nem consulta', async () => {
+  const on = montar({ ovoPronto: true, salvo: { baus: false } });
+  await pausa(); await pausa();
+  assert.ok(on.log.rk.includes('egg'));
+  const off = montar({ ovoPronto: true, salvo: { baus: false, ovos: false, incubadora: false } });
+  await pausa(); await pausa();
+  assert.deepEqual(off.log.rk, []);
+});
+
+test('mexer no interruptor muda a config e grava (vale de novo ao reabrir)', async () => {
+  const t = montar();
+  const cx = t.checks().find((c) => c['data-vi-auto'] === 'ovos');
+  cx.checked = false; cx.onchange();
+  assert.equal(t.cfg.ovos, false);
+  assert.equal(JSON.parse(t.mem['vi-auto-interruptores']).ovos, false);
+  const de_novo = montar({ salvo: JSON.parse(t.mem['vi-auto-interruptores']) });
+  assert.equal(de_novo.cfg.ovos, false);
+  assert.equal(de_novo.checks().find((c) => c['data-vi-auto'] === 'ovos').checked, false);
+});
+
+test('ovo comum: coleta e depois ABRE a bandeja em levas de até 10', async () => {
+  const t = montar({ ovoPronto: true, ec: 11, salvo: { baus: false } });
+  await pausa(); await pausa(); await pausa();
+  // 11 na bandeja + 1 coletado = 12 → abre 10 e depois 2
+  assert.deepEqual(t.log.rk.filter((x) => /^(egg|open)/.test(x)), ['egg', 'open:10', 'open:2']);
+  assert.deepEqual(t.log.cliques, ['bestTeam', 'bestItems'], 'equipa depois de abrir os ovos');
+});
+
+test('ovo: bandeja cheia sem ovo novo a coletar também é aberta', async () => {
+  const t = montar({ ovoPronto: false, ec: 4, salvo: { baus: false } });
+  await pausa(); await pausa(); await pausa();
+  assert.deepEqual(t.log.rk.filter((x) => /^(egg|open)/.test(x)), ['open:4']);
+});
+
+test('ovo: incubadora com ovo "ok" (pronto) é chocada', async () => {
+  const t = montar({ inc: [{ ok: true, end: 9999 }, { ok: false, end: 9999 }], salvo: { baus: false, ovos: false } });
+  await pausa(); await pausa(); await pausa();
+  assert.deepEqual(t.log.rk.filter((x) => x.startsWith('hatch')), ['hatch:0']);
+});
+
+test('ovo: com os dois interruptores desligados não consulta nada', async () => {
+  const t = montar({ ec: 5, inc: [{ ok: true, end: 1 }], salvo: { baus: false, ovos: false, incubadora: false } });
+  await pausa(); await pausa(); await pausa();
+  assert.deepEqual(t.log.rk, []);
+});
+
+test('incubadora: choca o pronto e já põe os ovos raros nas vagas livres', async () => {
+  // 2 vagas ocupadas (1 pronta), 3 vagas livres e 4 ovos raros: choca 1 e depois enche as vagas
+  const t = montar({ inc: [{ ok: true, end: 1 }, { ok: false, end: 9999 }], incMax: 5, eg: 4, salvo: { baus: false, ovos: false } });
+  await pausa(); await pausa(); await pausa(); await pausa();
+  const ops = t.log.rk.filter((x) => /^(hatch|inc)/.test(x));
+  assert.deepEqual(ops, ['hatch:0', 'inc', 'inc', 'inc', 'inc'], 'choca e depois enche as 4 vagas livres');
+  assert.deepEqual(t.log.cliques, ['bestTeam', 'bestItems'], 'equipa depois de chocar');
+});
+
+test('incubadora: sem ovo raro e nada pronto não faz nada', async () => {
+  const t = montar({ inc: [{ ok: false, end: 9999 }], incMax: 2, eg: 0, salvo: { baus: false, ovos: false } });
+  await pausa(); await pausa(); await pausa();
+  assert.deepEqual(t.log.rk.filter((x) => /^(hatch|inc)/.test(x)), []);
+});
+
+test('incubadora desligada: não põe nem choca, mas o ovo comum segue', async () => {
+  const t = montar({ ec: 3, inc: [{ ok: true, end: 1 }], eg: 2, incMax: 3, salvo: { baus: false, incubadora: false } });
+  await pausa(); await pausa(); await pausa();
+  assert.deepEqual(t.log.rk.filter((x) => /^(hatch|inc)/.test(x)), []);
+  assert.ok(t.log.rk.includes('open:3'));
+});
+
+const TODOS_OFF = { baus: false, ovos: false, incubadora: false, diario: false, correio: false, cupons: false };
+const rotina = async () => { await pausa(); await pausa(); await pausa(); await pausa(); await pausa(); };
+
+test('diário: coleta presentes d/w/m, login e redes sociais; desligado não faz nada', async () => {
+  const on = montar({ salvo: { ...TODOS_OFF, diario: true } });
+  await rotina();
+  assert.deepEqual(on.log.outros, ['freeGet:d', 'freeGet:w', 'freeGet:m', 'login', 'social:dc', 'social:ig', 'social:tt', 'social:x']);
+  const off = montar({ salvo: TODOS_OFF });
+  await rotina();
+  assert.deepEqual(off.log.outros, []);
+});
+
+test('correio: pega só as cartas ainda não pegas e depois abre os baús que vieram', async () => {
+  const t = montar({ salvo: { ...TODOS_OFF, correio: true, baus: true }, cartas: [{ id: 'a', got: false }, { id: 'b', got: true }, { id: 'c', got: false }] });
+  await rotina();
+  assert.deepEqual(t.log.outros.filter((x) => x.startsWith('postGet')), ['postGet:a', 'postGet:c']);
+  assert.ok(t.log.mk.length >= 1, 'varreu os baús depois de pegar as cartas');
+});
+
+test('correio desligado não consulta a caixa', async () => {
+  const t = montar({ salvo: TODOS_OFF, cartas: [{ id: 'a', got: false }] });
+  await rotina();
+  assert.deepEqual(t.log.outros, []);
+});
+
+test('cupons: nascem desligados; ligados resgatam cada código uma vez por conta', async () => {
+  const desligado = montar({ salvo: { ...TODOS_OFF } });
+  await rotina();
+  assert.deepEqual(desligado.log.outros.filter((x) => x.startsWith('code')), []);
+
+  const t = montar({ salvo: { ...TODOS_OFF, cupons: true }, codesSalvos: 'NOVO1', cupons: { VALOR: 'Você já usou esse código.', BETA3K: 'Código inválido.' } });
+  await rotina();
+  const codes = t.log.outros.filter((x) => x.startsWith('code')).map((x) => x.split(':')[1]);
+  assert.ok(codes.includes('NOVO1') && codes.includes('BETA2ON'), 'junta os códigos salvos aos padrão');
+  assert.equal(new Set(codes).size, codes.length, 'cada código só uma vez');
+  const feitos = JSON.parse(t.mem['vi-auto-cupons:u1']);
+  assert.equal(feitos.NOVO1.r, 'ok');
+  assert.equal(feitos.VALOR.r, 'final', 'resposta final do jogo fica guardada');
+  // uma segunda passada não repete nenhum código
+  const antes = t.log.outros.length;
+  t.log.intervalos.find((x) => x.ms === 300000).fn();
+  await rotina();
+  assert.equal(t.log.outros.filter((x) => x.startsWith('code')).length, codes.length);
+  void antes;
+});
+
+test('cupons: bloqueio "Espere 1 hora" interrompe a rodada e não marca o código como feito', async () => {
+  const t = montar({ salvo: { ...TODOS_OFF, cupons: true }, codesSalvos: 'AAA BBB', cupons: { AAA: 'Muitos códigos errados. Espere 1 hora…' } });
+  await rotina();
+  const codes = t.log.outros.filter((x) => x.startsWith('code')).map((x) => x.split(':')[1]);
+  assert.deepEqual(codes, ['AAA'], 'parou no primeiro bloqueio');
+  assert.equal((JSON.parse(t.mem['vi-auto-cupons:u1'] || '{}')).AAA, undefined);
+});
+
+test('os interruptores novos também gravam e voltam ao reabrir', async () => {
+  const t = montar();
+  const cx = t.checks().find((c) => c['data-vi-auto'] === 'cupons');
+  cx.checked = true; cx.onchange();
+  const salvo = JSON.parse(t.mem['vi-auto-interruptores']);
+  assert.equal(salvo.cupons, true);
+  const de_novo = montar({ salvo });
+  assert.equal(de_novo.cfg.cupons, true);
+});
+
+/* ---------- limpar inventário ---------- */
+const ITENS = [
+  { id: 1, r: 0 }, { id: 2, r: 2 }, { id: 3, r: 3 },           // Comum, Raro, Épico → vendem
+  { id: 4, r: 4 }, { id: 5, r: 5 }, { id: 6, r: 6 },           // Lendário, Mítico, Supremo → ficam
+  { id: 7, r: 1, eq: 12 }, { id: 8, r: 2, lk: true }, { id: 9, r: 3, rf: 2 }, // equipado, bloqueado, refinado → ficam
+];
+const limparAgora = async (t) => { t.log.intervalos.find((x) => x.ms === 60000).fn(); await pausa(); await new Promise((z) => setTimeout(z, 1600)); };
+
+test('limpar: nasce ligado em Épico e o seletor mostra Épico', () => {
+  const t = montar();
+  assert.equal(t.cfg.limpar, true);
+  assert.equal(t.cfg.limparAte, 3);
+  assert.equal(t.seletor().value, '3');
+  assert.deepEqual(t.seletor().children.map((o) => o.textContent), ['Comum', 'Incomum', 'Raro', 'Épico', 'Lendário', 'Mítico', 'Supremo']);
+});
+
+test('limpar: vende Épico para baixo pela venda do jogo e conserva o resto', async () => {
+  const t = montar({ salvo: { ...TODOS_OFF }, itens: ITENS });
+  await limparAgora(t);
+  assert.deepEqual(t.log.vendas, [{ lim: 3, ids: [1, 2, 3] }]);
+  assert.deepEqual(t.estado.items.map((x) => x.id), [4, 5, 6, 7, 8, 9]);
+});
+
+test('limpar: escolher Raro no seletor grava e passa a vender só até Raro', async () => {
+  const t = montar({ salvo: { ...TODOS_OFF }, itens: ITENS });
+  const sel = t.seletor();
+  sel.value = '2'; sel.onchange();
+  assert.equal(JSON.parse(t.mem['vi-auto-interruptores']).limparAte, 2);
+  await limparAgora(t);
+  assert.deepEqual(t.log.vendas, [{ lim: 2, ids: [1, 2] }]);
+  assert.equal(montar({ salvo: JSON.parse(t.mem['vi-auto-interruptores']) }).cfg.limparAte, 2, 'vale de novo ao reabrir');
+});
+
+test('limpar: nada a vender não aciona o jogo; desligado também não', async () => {
+  const vazio = montar({ salvo: { ...TODOS_OFF }, itens: [{ id: 4, r: 4 }, { id: 7, r: 0, eq: 3 }] });
+  await limparAgora(vazio);
+  assert.deepEqual(vazio.log.vendas, []);
+  const off = montar({ salvo: { ...TODOS_OFF, limpar: false }, itens: ITENS });
+  await limparAgora(off);
+  assert.deepEqual(off.log.vendas, []);
+});
+
+test('limpar: se o jogo recusar a venda, pausa em vez de insistir a cada ciclo', async () => {
+  const t = montar({ salvo: { ...TODOS_OFF }, itens: ITENS, vendaRecusada: true });
+  await limparAgora(t);
+  await limparAgora(t);
+  assert.equal(t.log.vendas.length, 1, 'tentou uma vez e pausou');
+});
+
+test('limpar: depois de abrir baús, equipa e em seguida vende o que caiu', async () => {
+  // inventário começa sem nada vendável; o baú traz 3 itens Raros
+  const t = montar({ itens: [{ id: 4, r: 4 }], bauDaItem: true });
+  await new Promise((z) => setTimeout(z, 1800));
+  assert.deepEqual(t.log.cliques, ['bestTeam', 'bestItems', 'venda'], 'equipa antes de vender');
+  assert.deepEqual(t.log.vendas.map((v) => v.ids), [[100, 101, 102]]);
+  assert.deepEqual(t.estado.items.map((x) => x.id), [4]);
+});

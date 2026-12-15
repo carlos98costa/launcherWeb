@@ -6,7 +6,7 @@
  * empurram para o launcher o que o auditor salvou, sem o usuário precisar
  * clicar em "Puxar das abas".
  */
-const { ipcRenderer } = require('electron');
+const { ipcRenderer, webFrame } = require('electron');
 
 const HOST_VALOR_IDLE = /(^|\.)valoridle\.com\.br$/i;
 const CHAVE_AUDITORIA = 'vi_auditoria';
@@ -42,6 +42,17 @@ function loadBundle() {
 function injectEarly() {
   const bundle = loadBundle();
   if (bundle.earlyCode) injectMainWorld(bundle.earlyCode);
+  // o hook que expõe window.__VI precisa entrar ANTES do script grande do jogo. Em document-start
+  // o documentElement ainda pode não existir (e injectMainWorld desiste em silêncio), então o
+  // hook entra pelo webFrame, que roda no mundo da página sem depender do DOM.
+  if (bundle.viHookCode && NO_VALOR_IDLE) {
+    try {
+      webFrame.executeJavaScript(bundle.viHookCode);
+    } catch (err) {
+      console.warn('[SampleTools] hook via webFrame falhou, tentando pelo DOM:', err && err.message);
+      injectMainWorld(bundle.viHookCode);
+    }
+  }
 }
 
 function injectLate() {
@@ -49,6 +60,7 @@ function injectLate() {
   if (bundle.lateCode) injectMainWorld(bundle.lateCode);
   if (bundle.reopenCode) injectMainWorld(bundle.reopenCode);
   // O auditor só faz sentido no Valor Idle; a checagem também existe dentro dele.
+  if (bundle.viAutoCode && NO_VALOR_IDLE) injectMainWorld(bundle.viAutoCode);
   if (bundle.viAuditCode && NO_VALOR_IDLE) {
     injectMainWorld(bundle.viAuditCode);
   }

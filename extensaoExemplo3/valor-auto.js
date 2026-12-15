@@ -1,0 +1,385 @@
+/* VALOR IDLE auto (baús + ovos + equipar + limpar inventário) — lógica do userscript validado (seções 2-6),
+   com um interruptor por função em cada aba. O hook que cria window.__VI fica em valor-hook.js.
+   Interruptores (gravados no localStorage da própria conta/aba):
+     baus · equiparItens · equiparEquipe · ovos · … · limpar (+ limparAte = raridade, padrão Épico) */
+(function () {
+  'use strict';
+  if (window.__viAutoInstalado) return;
+  window.__viAutoInstalado = true;
+
+  /* ---------- config (do validado + interruptores) ---------- */
+  var CHAVE = 'vi-auto-interruptores';
+  var KEYS = ['baus', 'ovos', 'incubadora', 'diario', 'correio', 'cupons', 'equiparItens', 'equiparEquipe', 'limpar'];
+  /* raridades do jogo (RAR): 0 Comum … 6 Supremo. limparAte = vende dessa raridade para baixo (padrão Épico) */
+  var RARIDADES = ['Comum', 'Incomum', 'Raro', 'Épico', 'Lendário', 'Mítico', 'Supremo'];
+  var CFG = { baus: true, ovos: true, incubadora: true, diario: true, correio: true, cupons: false, equiparItens: true, equiparEquipe: true, limpar: true, limparAte: 3, cicloMs: 30000, ovoMs: 60000, rotinaMs: 300000, limparMs: 60000, limparPausaMs: 600000, gapMs: 220, maxPorCiclo: 400, acelerador: false, off: false };
+  try {
+    var salvo = JSON.parse(localStorage.getItem(CHAVE) || 'null');
+    if (salvo && typeof salvo === 'object') {
+      KEYS.forEach(function (k) { if (typeof salvo[k] === 'boolean') CFG[k] = salvo[k]; });
+      if (Number.isInteger(salvo.limparAte) && salvo.limparAte >= 0 && salvo.limparAte < RARIDADES.length) CFG.limparAte = salvo.limparAte;
+    }
+  } catch (e) {}
+  window.__AUTO = CFG;
+  function gravar() {
+    var o = {};
+    KEYS.forEach(function (k) { o[k] = CFG[k]; });
+    o.limparAte = CFG.limparAte;
+    try { localStorage.setItem(CHAVE, JSON.stringify(o)); } catch (e) {}
+  }
+
+  /* ---------- painel: interruptores + últimas linhas ---------- */
+  var linhas = [], box = null, logEl = null, busyB = false, busyO = false;
+  var ROTULOS = [['baus', 'abrir baús'], ['equiparItens', 'equipar melhores itens'], ['equiparEquipe', 'equipar melhor equipe'], ['ovos', 'abrir ovo'], ['incubadora', 'chocar ovos na incubadora'], ['diario', 'coletar diário (presentes + login)'], ['correio', 'pegar correio'], ['cupons', 'resgatar cupons'], ['limpar', 'limpar inventário até']];
+  function montarPainel() {
+    if (box || !document.body) return;
+    box = document.createElement('div');
+    box.id = 'viAutoPainel';
+    box.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:99999;background:rgba(0,0,0,.78);color:#8f8;font:11px/1.35 monospace;padding:6px 8px;border-radius:6px;max-width:300px';
+    var titulo = document.createElement('div');
+    titulo.textContent = 'VI auto';
+    box.appendChild(titulo);
+    ROTULOS.forEach(function (par) {
+      var rot = document.createElement('label');
+      rot.style.cssText = 'display:block;cursor:pointer';
+      var cx = document.createElement('input');
+      cx.type = 'checkbox';
+      cx.setAttribute('data-vi-auto', par[0]);
+      cx.checked = !!CFG[par[0]];
+      cx.style.cssText = 'margin-right:5px;vertical-align:middle';
+      cx.addEventListener('change', function () { CFG[par[0]] = cx.checked; gravar(); say(par[1] + (cx.checked ? ': ligado' : ': desligado')); });
+      rot.appendChild(cx);
+      rot.appendChild(document.createTextNode(par[1]));
+      if (par[0] === 'limpar') rot.appendChild(seletorRaridade());
+      box.appendChild(rot);
+    });
+    logEl = document.createElement('div');
+    logEl.style.cssText = 'margin-top:4px;white-space:pre-wrap;color:#6c6;pointer-events:none';
+    box.appendChild(logEl);
+    document.body.appendChild(box);
+  }
+  /* "limpar inventário até [Épico]": a raridade escolhida e todas abaixo dela são vendidas */
+  function seletorRaridade() {
+    var sel = document.createElement('select');
+    sel.setAttribute('data-vi-auto-ate', 'limpar');
+    sel.style.cssText = 'margin-left:5px;font:inherit;background:#111;color:#8f8;border:1px solid #363;border-radius:3px';
+    RARIDADES.forEach(function (nome, r) {
+      var op = document.createElement('option');
+      op.value = String(r);
+      op.textContent = nome;
+      if (r === CFG.limparAte) op.selected = true;
+      sel.appendChild(op);
+    });
+    sel.value = String(CFG.limparAte);
+    sel.addEventListener('change', function () {
+      var r = parseInt(sel.value, 10);
+      if (!(r >= 0 && r < RARIDADES.length)) return;
+      CFG.limparAte = r; gravar(); pausaLimpar = 0;
+      say('limpar inventário: até ' + RARIDADES[r] + ' (fica ' + (RARIDADES[r + 1] || 'nada') + ' para cima)');
+    });
+    return sel;
+  }
+  function ui() { montarPainel(); if (logEl) logEl.textContent = linhas.join('\n'); }
+  function say(m) { linhas.push(new Date().toLocaleTimeString('pt-BR').slice(0, 8) + ' ' + m); if (linhas.length > 6) linhas.shift(); ui(); console.log('[VI auto]', m); }
+  var wait = function (ms) { return new Promise(function (z) { setTimeout(z, ms); }); };
+
+  /* ---------- 3. clique nos botões do jogo (Montar melhor equipe / Equipar melhores itens) ---------- */
+  function clicar(act) {
+    var b = document.querySelector('[data-act="' + act + '"]:not([disabled])') || document.querySelector('[data-act="' + act + '"]');
+    if (!b) return false;
+    try { b.click(); return true; } catch (e) { return false; }
+  }
+  async function equiparTudo(motivo) {
+    if (!CFG.equiparEquipe && !CFG.equiparItens) return;
+    await wait(300);
+    var t = null, i = null;
+    if (CFG.equiparEquipe) { t = clicar('bestTeam'); await wait(900); }
+    if (CFG.equiparItens) i = clicar('bestItems');
+    say('equipar (' + motivo + '):' + (t === null ? '' : ' equipe=' + (t ? 'ok' : 'sem botão')) + (i === null ? '' : ' itens=' + (i ? 'ok' : 'sem botão')));
+  }
+
+  /* ---------- 3b. limpar inventário: vende os itens soltos da raridade escolhida para baixo ----------
+     Usa a própria venda em massa do jogo (aba Itens: "Vender itens soltos até [X]" + "Vender N"):
+     o seletor data-chg="sellItemR" grava UI.filters.sellItemR e o botão data-act="sellItems" vende
+     S.items com !eq && !lk && !rf && r <= X. Os dois são tratados por delegação no document, então um
+     par escondido criado aqui dispara exatamente a mesma venda, com as regras e a chamada ao servidor
+     do jogo. Equipados, bloqueados (cadeado) e refinados nunca são vendidos. */
+  var busyL = false, pausaLimpar = 0;
+  function itensLimpaveis(V, ate) {
+    var s = null;
+    try { s = V.S(); } catch (e) {}
+    var itens = (s && s.items) || [];
+    return itens.filter(function (it) {
+      if (!it || it.eq || it.lk) return false;
+      if (Number.isInteger(it.rf) && it.rf > 0) return false;
+      return (it.r | 0) <= ate;
+    });
+  }
+  function venderPeloJogo(ate) {
+    var caixa = document.createElement('div');
+    caixa.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden';
+    var sel = document.createElement('select');
+    sel.setAttribute('data-chg', 'sellItemR');
+    var op = document.createElement('option');
+    op.value = String(ate); op.textContent = String(ate); op.selected = true;
+    sel.appendChild(op);
+    caixa.appendChild(sel);
+    var bt = document.createElement('button');
+    bt.setAttribute('data-act', 'sellItems');      // sem data-confirm: o jogo vende direto
+    caixa.appendChild(bt);
+    document.body.appendChild(caixa);
+    try {
+      sel.value = String(ate);
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      bt.click();
+    } finally {
+      try { caixa.remove(); } catch (e) {}
+    }
+  }
+  async function limparInventario(V, motivo) {
+    if (busyL || !CFG.limpar) return 0;
+    if (pausaLimpar && Date.now() < pausaLimpar) return 0;
+    busyL = true;
+    try {
+      var ate = CFG.limparAte, antes = itensLimpaveis(V, ate);
+      if (!antes.length) return 0;
+      try { venderPeloJogo(ate); } catch (e) { say('limpar: ERRO ' + String(e && e.message).slice(0, 45)); return 0; }
+      await wait(1500);
+      var restam = itensLimpaveis(V, ate).length, vendidos = antes.length - restam;
+      if (vendidos <= 0) {
+        // o jogo recusou (servidor sem venda liberada, sem conexão…): o aviso dele aparece no toast.
+        pausaLimpar = Date.now() + CFG.limparPausaMs;
+        say('limpar: o jogo não vendeu ' + antes.length + ' item(ns); tento de novo em ' + Math.round(CFG.limparPausaMs / 60000) + ' min');
+        return 0;
+      }
+      pausaLimpar = 0;
+      say('limpar (' + motivo + '): ' + vendidos + ' item(ns) até ' + RARIDADES[ate] + ' vendidos');
+      return vendidos;
+    } finally { busyL = false; }
+  }
+
+  /* ---------- 4. baús: todos os tipos + masmorra, e equipa se entrou coisa nova ---------- */
+  async function sweepBaus(V) {
+    if (busyB) return; busyB = true;
+    try {
+      var uid = V.ACCT().user.uid, st = null;
+      try { st = await V.read('state', uid); } catch (e) { say('state: ' + String(e && e.message).slice(0, 45)); return; }
+      if (!st || !st.chests) { say('sem estado do servidor'); return; }
+      var tipos = ['branco', 'azul', 'dourado', 'vermelho'], total = 0, novos = 0, melhorR = -1, i, k, n, c, r, got, g, res, j, e0, kk, a;
+      for (i = 0; i < tipos.length; i++) {
+        k = tipos[i]; n = st.chests[k] | 0; g = 0;
+        while (n > 0 && g++ < 8 && total < CFG.maxPorCiclo) {
+          c = Math.min(200, n);
+          try {
+            r = await V.mkCall('chest', { k: k, n: c, key: 'auto' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+            res = r.res || []; got = res.length; total += got; n -= got;
+            for (j = 0; j < res.length; j++) {
+              e0 = res[j];
+              if (e0 && !e0.sold) { novos++; if (e0.obj && e0.obj.r > melhorR) melhorR = e0.obj.r; }
+            }
+            if (!got) { say(k + ': servidor liberou 0'); break; }
+          } catch (e) { say(k + ': ERRO ' + String(e && e.message).slice(0, 45)); break; }
+          await wait(CFG.gapMs);
+        }
+        if ((st.chests[k] | 0) > 0 && n < (st.chests[k] | 0)) say(k + ': +' + ((st.chests[k] | 0) - n));
+      }
+      var dch = V.S().dchests || [], dc = {};
+      for (i = 0; i < dch.length; i++) { kk = dch[i].c + ':' + dch[i].slot; dc[kk] = (dc[kk] || 0) + 1; }
+      var ks = Object.keys(dc);
+      for (i = 0; i < ks.length; i++) {
+        a = ks[i].split(':');
+        try {
+          r = await V.mkCall('chest', { k: a[0], slot: a[1], n: dc[ks[i]], key: 'autod' + Date.now().toString(36) });
+          res = r.res || [];
+          for (j = 0; j < res.length; j++) { e0 = res[j]; if (e0 && !e0.sold) { novos++; if (e0.obj && e0.obj.r > melhorR) melhorR = e0.obj.r; } }
+          say('masm ' + ks[i] + ': +' + res.length);
+        } catch (e) { say('masm ' + ks[i] + ': ' + String(e && e.message).slice(0, 40)); }
+        await wait(CFG.gapMs);
+      }
+      if (total > 0) {
+        try { await V.mkSync(); } catch (e) {}
+        try { V.renderTop(); V.renderPanel(); } catch (e) {}
+      }
+      if (novos > 0) {
+        say('loot novo: ' + novos + (melhorR >= 0 ? ' (melhor r' + melhorR + ')' : ''));
+        await equiparTudo(novos + ' novo(s)');
+        // equipa primeiro (o que vai para o herói fica protegido), depois vende o resto até a raridade escolhida
+        if (CFG.limpar) { await wait(1200); await limparInventario(V, 'após baús'); }
+      }
+    } finally { busyB = false; }
+  }
+
+  /* ---------- 5. ovos ---------- */
+  async function sweepOvos(V) {
+    if (busyO) return; busyO = true;
+    try {
+      var r = null;
+      try { r = await V.rkCall('pt', { op: 'me' }); } catch (e) { say('ovos: ' + String(e && e.message).slice(0, 40)); return; }
+      var p = r && r.pt; if (!p) return;
+      var agora = p.now, nx = p.next || {}, i, g, n, ro, pp;
+      if (CFG.ovos) {
+        if (nx.comum && agora >= nx.comum) {
+          try {
+            var re = await V.rkCall('pt', { op: 'egg', k: 'comum' });
+            say('ovo comum coletado');
+            if (re && re.pt) p = re.pt;
+          } catch (e) { say('ovo comum: ' + String(e && e.message).slice(0, 40)); }
+        }
+        /* o ovo comum coletado cai na bandeja (ec): é preciso ABRIR, em levas de até 10 (op "open"),
+           como o botão "Chocar/Abrir N" da bandeja do jogo. Só coletar deixava os ovos acumulando. */
+        var abertos = 0, ec = p.ec | 0;
+        g = 0;
+        while (ec > 0 && g++ < 30) {
+          n = Math.min(ec, 10);
+          try {
+            ro = await V.rkCall('pt', { op: 'open', n: n });
+            abertos += n;
+            pp = ro && ro.pt;
+            ec = pp && pp.ec != null ? (pp.ec | 0) : ec - n;
+            if (pp) p = pp;
+          } catch (e) { say('abrir ovos: ' + String(e && e.message).slice(0, 45)); break; }
+          await wait(CFG.gapMs);
+        }
+        if (abertos > 0) { say('abriu ' + abertos + ' ovo(s) comum(ns)'); await equiparTudo('ovos abertos'); }
+      }
+      /* incubadora: choca o que está pronto (libera vaga) e põe os ovos raros nas vagas livres,
+         repetindo até acabar ovo ou vaga. A cada passo o estado vem da resposta do servidor. */
+      if (CFG.incubadora) {
+        var chocou = 0;
+        g = 0;
+        while (g++ < 12) {
+          var inc = p.inc || [], pronto = -1, agoraI = p.now != null ? p.now : agora;
+          // no jogo "ok" = ovo pronto (botão "Abrir"); sem "ok" ainda vale se o fim já passou
+          for (i = 0; i < inc.length; i++) if (inc[i] && (inc[i].ok || agoraI >= inc[i].end)) { pronto = i; break; }
+          if (pronto >= 0) {
+            try {
+              ro = await V.rkCall('pt', { op: 'hatch', i: pronto });
+              chocou++; say('chocou ovo i=' + pronto);
+              pp = ro && ro.pt;
+              if (!pp) { var rm = await V.rkCall('pt', { op: 'me' }); pp = rm && rm.pt; }
+              if (!pp) break;
+              p = pp;
+            } catch (e) { say('hatch ' + pronto + ': ' + String(e && e.message).slice(0, 40)); break; }
+          } else if (p.eg > 0 && inc.length < (p.incMax || 0)) {
+            try {
+              ro = await V.rkCall('pt', { op: 'inc' });
+              say('ovo raro -> incubadora');
+              pp = ro && ro.pt;
+              if (!pp) { var rm2 = await V.rkCall('pt', { op: 'me' }); pp = rm2 && rm2.pt; }
+              if (!pp) break;
+              p = pp;
+            } catch (e) { say('inc: ' + String(e && e.message).slice(0, 40)); break; }
+          } else break;
+          await wait(CFG.gapMs);
+        }
+        if (chocou > 0) await equiparTudo(chocou + ' ovo(s) chocado(s)');
+      }
+      if (CFG.incubadora && CFG.acelerador && p.accLeft > 0 && p.dia > 0 && (p.inc || []).length) {
+        try { await V.rkCall('pt', { op: 'acc', i: 0 }); say('acelerador usado'); } catch (e) {}
+      }
+    } finally { busyO = false; }
+  }
+
+
+  /* ---------- 5b. diário, correio e cupons (mesmas chamadas do auditor validado) ---------- */
+  var busyR = false, socialTentado = false, avisouDiario = {}, avisouPost = false;
+  var CUPONS_PADRAO = ['BETA2ON', 'VALOR2MIL', 'ISATEAMO', 'BETALINDO', 'VALOR', 'BETACHINA', 'BETASABADO', 'BETALEGAL', 'BETA3K'];
+  function listaCupons() {
+    var salvo = '';
+    try { salvo = localStorage.getItem('vi_codes') || ''; } catch (e) {}
+    var lista = salvo.split(/\s+/).filter(Boolean), i;
+    for (i = 0; i < CUPONS_PADRAO.length; i++) if (lista.indexOf(CUPONS_PADRAO[i]) < 0) lista.push(CUPONS_PADRAO[i]);
+    return lista;
+  }
+  function chaveCupons(V) { return 'vi-auto-cupons:' + (V.ACCT().user && V.ACCT().user.uid); }
+  function lerFeitos(V) { try { return JSON.parse(localStorage.getItem(chaveCupons(V)) || '{}') || {}; } catch (e) { return {}; } }
+  function gravarFeitos(V, f) { try { localStorage.setItem(chaveCupons(V), JSON.stringify(f)); } catch (e) {} }
+
+  /* diário: presentes (d/w/m), login do dia e, uma vez por sessão, os prêmios de redes sociais */
+  async function sweepDiario(V) {
+    var ks = ['d', 'w', 'm'], i, k;
+    for (i = 0; i < ks.length; i++) {
+      k = ks[i];
+      try { await V.mkCall('freeGet', { k: k }); if (!avisouDiario[k]) { avisouDiario[k] = 1; say('diário: presente ' + k + ' coletado'); } } catch (e) {}
+      await wait(400);
+    }
+    try { await V.mkCall('login', {}); } catch (e) {}
+    if (!socialTentado) {
+      socialTentado = true;
+      var so = ['dc', 'ig', 'tt', 'x'];
+      for (i = 0; i < so.length; i++) { try { await V.mkCall('social', { k: so[i] }); } catch (e) {} await wait(400); }
+    }
+  }
+
+  /* correio: pega todas as cartas ainda não pegas (post → postGet), em até 3 rodadas */
+  async function sweepCorreio(V) {
+    var total = 0, t, j, r, box, c, abertas;
+    for (t = 0; t < 3; t++) {
+      try { r = await V.mkCall('post', {}); } catch (e) { if (!avisouPost) { avisouPost = true; say('correio: ' + String(e && e.message).slice(0, 45)); } return 0; }
+      box = (r && (r.post || r.box)) || (Array.isArray(r) ? r : []);
+      if (!box.length) break;
+      abertas = 0;
+      for (j = 0; j < box.length; j++) {
+        c = box[j];
+        if (!c || c.got) continue;
+        try { await V.mkCall('postGet', { id: c.id }); total++; abertas++; } catch (e) {}
+        await wait(300);
+      }
+      if (!abertas) break;
+      await wait(800);
+    }
+    if (total > 0) say('correio: ' + total + ' carta(s) pegas');
+    return total;
+  }
+
+  /* cupons: cada código é tentado uma vez por conta (a resposta final do jogo fica guardada) */
+  async function sweepCupons(V) {
+    var lista = listaCupons(), feitos = lerFeitos(V), novos = 0, i, cod;
+    for (i = 0; i < lista.length; i++) {
+      cod = lista[i];
+      if (feitos[cod]) continue;
+      try {
+        await V.mkCall('code', { code: cod });
+        feitos[cod] = { r: 'ok', em: Date.now() }; novos++; say('cupom ' + cod + ': resgatado');
+      } catch (e) {
+        var msg = String((e && e.message) || e);
+        // bloqueio temporário ("Muitos códigos errados. Espere 1 hora"): para tudo e tenta depois
+        if (/espere|muitos c[oó]digos|tente de novo|rede|timeout/i.test(msg)) { say('cupons: ' + msg.slice(0, 50)); break; }
+        feitos[cod] = { r: 'final', msg: msg.slice(0, 80), em: Date.now() };   // já usado / vencido / inválido
+      }
+      gravarFeitos(V, feitos);
+      await wait(600);
+    }
+    gravarFeitos(V, feitos);
+    return novos;
+  }
+
+  async function sweepRotina(V) {
+    if (busyR) return; busyR = true;
+    try {
+      if (CFG.diario) await sweepDiario(V);
+      var cartas = 0, cupons = 0;
+      if (CFG.cupons) cupons = await sweepCupons(V);
+      // o prêmio de cupom chega como carta: pega logo em seguida
+      if (CFG.correio || cupons > 0) cartas = await sweepCorreio(V);
+      if (cartas > 0 && CFG.baus) sweepBaus(V);          // carta costuma trazer baús
+    } finally { busyR = false; }
+  }
+
+  /* ---------- 6. piloto ---------- */
+  function ligar() {
+    var V = window.__VI;
+    if (!V || !V.ACCT || !V.ACCT().user) return false;
+    say('auto ligado · de ' + Math.round(CFG.cicloMs / 1000) + ' em ' + Math.round(CFG.cicloMs / 1000) + ' s');
+    setInterval(function () { if (!CFG.off && CFG.baus) sweepBaus(V); }, CFG.cicloMs);
+    setInterval(function () { if (!CFG.off && (CFG.ovos || CFG.incubadora)) sweepOvos(V); }, CFG.ovoMs);
+    setInterval(function () { if (!CFG.off && (CFG.diario || CFG.correio || CFG.cupons)) sweepRotina(V); }, CFG.rotinaMs);
+    setInterval(function () { if (!CFG.off && CFG.limpar) limparInventario(V, 'ciclo'); }, CFG.limparMs);
+    setTimeout(function () { if (!CFG.off && CFG.limpar) limparInventario(V, 'início'); }, 12000);
+    setTimeout(function () { if (!CFG.off && CFG.baus) sweepBaus(V); }, 4000);
+    setTimeout(function () { if (!CFG.off && (CFG.diario || CFG.correio || CFG.cupons)) sweepRotina(V); }, 8000);
+    setTimeout(function () { if (!CFG.off && (CFG.ovos || CFG.incubadora)) sweepOvos(V); }, 6000);
+    return true;
+  }
+  (function tenta() { montarPainel(); if (!ligar()) setTimeout(tenta, 800); })();
+})();

@@ -18,6 +18,8 @@ let lerConfig = () => ({});
 const JUSTPOKEDEX_PATH = path.join(__dirname, 'extensaoExemplo', 'JustPokedex.js');
 const PIW_QOL_PATH = path.join(__dirname, 'extensaoExemplo2', 'piw-qol.user.js');
 const VI_AUDITOR_PATH = path.join(__dirname, 'extensaoExemplo3', 'valor-auditor.user.js');
+const VI_HOOK_PATH = path.join(__dirname, 'extensaoExemplo3', 'valor-hook.js');
+const VI_AUTO_PATH = path.join(__dirname, 'extensaoExemplo3', 'valor-auto.js');
 const GUEST_PRELOAD_PATH = path.join(__dirname, 'guest-preload.js');
 
 /** @type {{ early: string | null, late: string | null, reopen: string }} */
@@ -147,6 +149,14 @@ function getSampleToolsBundle() {
     scriptRawCache.viAudit = wrapViAuditor(readScriptFile(VI_AUDITOR_PATH));
   }
 
+  if (scriptRawCache.viHook === undefined || scriptRawCache.viHook === null) {
+    scriptRawCache.viHook = readScriptFile(VI_HOOK_PATH);
+  }
+
+  if (scriptRawCache.viAuto === undefined || scriptRawCache.viAuto === null) {
+    scriptRawCache.viAuto = readScriptFile(VI_AUTO_PATH);
+  }
+
   const visibilityFix = wantAny ? buildVisibilityFix() : null;
   const earlyParts = [];
   if (visibilityFix) earlyParts.push(visibilityFix);
@@ -157,6 +167,8 @@ function getSampleToolsBundle() {
     lateCode: wantDex ? scriptRawCache.late : null,
     reopenCode: scriptRawCache.reopen,
     viAuditCode: cfg.viAuditEnabled !== false ? scriptRawCache.viAudit : null,
+    viHookCode: cfg.viAuditEnabled !== false ? scriptRawCache.viHook : null,
+    viAutoCode: cfg.viAuditEnabled !== false ? scriptRawCache.viAuto : null,
     piwQolEnabled: wantPiw,
     justPokedexEnabled: wantDex,
     viAuditEnabled: cfg.viAuditEnabled !== false,
@@ -187,7 +199,7 @@ function criarExtensoes({ lerConfig: leitor } = {}) {
     bundle: getSampleToolsBundle,
     guestPreloadUrl: getGuestPreloadUrl,
     invalidar() {
-      scriptRawCache = { early: null, late: null, reopen: '', viAudit: null };
+      scriptRawCache = { early: null, late: null, reopen: '', viAudit: null, viHook: null, viAuto: null };
       return true;
     },
     caminhos: {
