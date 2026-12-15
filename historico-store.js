@@ -79,7 +79,7 @@ function prepararExecucao(bruta) {
   const fim = Number(bruta && bruta.fim) || 0;
   return {
     id: limparTexto((bruta && bruta.id) || novoId(), 60),
-    tipo: bruta && bruta.tipo === 'cupons' ? 'cupons' : 'auditar',
+    tipo: bruta && ['cupons', 'correio_baus'].includes(bruta.tipo) ? bruta.tipo : 'auditar',
     oQue: limparTexto((bruta && bruta.oQue) || (bruta && bruta.tipo === 'cupons' ? 'Resgate de cupons' : 'Auditoria'), 60),
     inicio,
     fim,

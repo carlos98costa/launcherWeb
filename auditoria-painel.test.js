@@ -522,16 +522,20 @@ async function principal() {
       fecharAba: async (id) => { window.__fechadas.push(id); return true; },
       contasAbertas: () => [1, 2],
       panePorId: (id) => {
-        let login = '';
+        // o login vale por ABA, não por objeto de painel: o launcher cria um objeto
+        // novo a cada consulta e o "jogo" precisa continuar logado na mesma aba
+        window.__loginPorAba = window.__loginPorAba || {};
+        const chaveAba = 'aba' + id;
         const pane = { dataset: { account: String(id) }, _urlInput: { value: '' }, _showWebview() {} };
         pane._webview = {
           src: '',
           getURL: () => 'https://valoridle.com.br/',
           executeJavaScript: async (codigo) => {
             const c = String(codigo);
+            const login = window.__loginPorAba[chaveAba] || '';
             window.__codigosRecebidos = (window.__codigosRecebidos || []).concat([c.slice(0, 70)]);
             const acharEmail = /const ALVO = "([^"]*)"/.exec(c);
-            if (acharEmail) login = acharEmail[1].toLowerCase();          // script de login do jogo
+            if (acharEmail) window.__loginPorAba[chaveAba] = acharEmail[1].toLowerCase();   // script de login do jogo
             // o auditor real responde a sessão com um objeto {uid, token}
             if (c.includes('__viAuditor.sessao')) return login ? { uid: window.__uidPorEmail[login] || '', token: true, quantosSaves: 1 } : null;
             if (c.includes('ACCT().user.uid')) return { uid: window.__uidPorEmail[login] || '' };
@@ -545,6 +549,33 @@ async function principal() {
               return { uid: window.__uidPorEmail[login] || '', email: login, cupons: cupons, cuponsEm: Date.now(), atualizadoEm: Date.now(), tentadosAgora: 3, cuponsNovos: 3 };
             }
             if (c.includes('__viAuditor.estado')) return { log: ['save lido: 42 herói(s)', 'cupom BETA3K: invalido (Código inválido.)'] };
+            if (c.includes('cuidarDaConta')) {
+              // o auditor real mexe na tela; aqui ele conta o que teria feito
+              window.__coletas = (window.__coletas || []).concat([login]);
+              const pedido = c.slice(c.indexOf('{'), c.lastIndexOf('}') + 1);
+              const opcoes = JSON.parse(pedido);
+              const retorno = {
+                fonte: 'correio + baús',
+                fase: 'concluído',
+                erro: null,
+                correio: { cartas: 14, pendentes: 0, pegas: 14, resumo: ['Login diário: dia 1', 'Obrigado por seguir no X!'], aviso: '14 cartas abertas. Os prêmios já estão na sua conta.' },
+                baus: { abertos: 7, levas: 3, restantes: 2, herois: 2, raridades: { 'MÍTICO': 1, 'LENDÁRIO': 1, 'COMUM': 5 }, nomes: ['RagaMíticoHerói · DPS'], aviso: '', parou: '' },
+                cupons: null,
+                cuponsEm: 0,
+                em: Date.now(),
+                resumo: '14 carta(s) · 7 baú(s)',
+                pediuCupons: opcoes.cupons ? opcoes.cupons.length : 0,
+              };
+              if (opcoes.cupons && opcoes.cupons.length) {
+                const cupons = {};
+                opcoes.cupons.forEach((codigo) => { cupons[codigo] = { r: 'ok', em: Date.now() }; });
+                retorno.cupons = cupons;
+                retorno.cuponsEm = Date.now();
+                retorno.cuponsNovos = opcoes.cupons.length;
+              }
+              await new Promise((r) => setTimeout(r, 500));
+              return retorno;
+            }
             if (c.includes('auditarAgora')) {
               if (login.includes('vindadaaba') && window.__falharDeProposito) return { erro: 'leitura do save falhou: teste de falha proposital' };
               window.__emAndamento += 1;                                   // mede quantas abas leem ao mesmo tempo
@@ -641,6 +672,20 @@ async function principal() {
   checar('selo da linha passa a 10/10 depois da rodada', /is-completo\|🎟 10\/10/.test(seloDepois), seloDepois);
 
 
+  /* ---- correio e baús: sem prova de sessão ativa, falha sem tocar o jogo ---- */
+  await filtrarPor('todos');
+  await rodar("document.getElementById('btnAuditLimparSel').click()");
+  checar('ação correio e baús desabilitada sem seleção', await rodar("document.getElementById('btnAuditCorreioBaus').disabled"));
+  await rodar("(() => { const r = [...document.querySelectorAll('#auditRows tr.audit-row')].find(r => /ThiagoSantos503/.test(r.textContent)); const c = r.querySelector('.audit-sel'); c.checked = true; c.dispatchEvent(new Event('change')); })()");
+  const chamadasAntes = await rodar('(window.__codigosRecebidos || []).length');
+  await rodar("document.getElementById('btnAuditCorreioBaus').click()");
+  await rodar('new Promise(r => setTimeout(r, 2500))');
+  const rodadaCorreio = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-historico.json'), 'utf8')).execucoes[0];
+  checar('correio e baús roda na conta selecionada', rodadaCorreio.tipo === 'correio_baus' && rodadaCorreio.ok === 1 && rodadaCorreio.falhas === 0, JSON.stringify([rodadaCorreio.tipo, rodadaCorreio.ok, rodadaCorreio.falhas]));
+  checar('a coleta manda o script para a aba da conta', (await rodar('(window.__codigosRecebidos || []).length')) > chamadasAntes, String(await rodar('(window.__codigosRecebidos || []).length')) + ' > ' + chamadasAntes);
+  checar('o histórico conta as cartas e os baús da conta', /carta\(s\)/.test(rodadaCorreio.contas[0].resultado) && /ba[úu]\(s\) aberto\(s\)/.test(rodadaCorreio.contas[0].resultado), rodadaCorreio.contas[0].resultado);
+  await rodar("document.getElementById('btnAuditLimparSel').click()");
+
   /* ---- histórico das rodadas ---- */
 
   const historico = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-historico.json'), 'utf8')).execucoes;
@@ -676,6 +721,84 @@ async function principal() {
   await rodar('new Promise(r => setTimeout(r, 300))');
   const linhaComFalha = await rodar("JSON.stringify({contas: document.querySelectorAll('#histLista .audit-hist-conta').length, comFalha: document.querySelectorAll('#histLista .audit-hist-conta.is-falha').length, logs: document.querySelectorAll('#histLista .audit-hist-log').length, copiar: document.querySelectorAll('#histLista .audit-hist-detalhe').length})");
   checar('histórico aberto mostra conta, falha e logs', JSON.parse(linhaComFalha).comFalha > 0 && JSON.parse(linhaComFalha).logs > 0, linhaComFalha);
+
+  /* ---- correio e baús ---- */
+
+  // desta parte em diante o jogo de mentira não falha de propósito e a fila vai de uma em uma
+  await rodar("window.__falharDeProposito = false");
+  await rodar("document.getElementById('auditParalelas').value = '1'");
+  // o mapa e-mail→uid do jogo de mentira foi montado no começo do teste; atualiza com o que a loja tem agora
+  // contas que a loja conhece sem uid também precisam "logar" no jogo de mentira
+  const mapaDeUidAgora = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros
+    .reduce((acc, r) => { if (r.email) acc[r.email.toLowerCase()] = r.uid || ('UID_' + String(r.email).slice(0, 6).toUpperCase()); return acc; }, {});
+  await rodar('window.__uidPorEmail = ' + JSON.stringify(mapaDeUidAgora));
+
+  const escolherSo = async (nick) => {
+    await rodar("document.getElementById('btnAuditLimparSel').click()");
+    await rodar(`(() => { const s = document.getElementById('auditSearch'); s.value = ''; s.dispatchEvent(new Event('input')); return true; })()`);
+    await rodar('new Promise(r => setTimeout(r, 80))');
+    const marcou = await rodar(`(() => { const l = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /${nick}/.test(r.textContent)); if (!l) return false; const c = l.querySelector('.audit-sel'); c.checked = true; c.dispatchEvent(new Event('change')); return true; })()`);
+    if (!marcou) throw new Error('não achei a linha de ' + nick);
+    return marcou;
+  };
+  const esperarFila = async (limite = 60) => {
+    for (let i = 0; i < limite; i++) {
+      const rodando = await rodar("(window.__painelDebug ? window.__painelDebug().fila : null) !== null");
+      if (!rodando) return await rodar("document.getElementById('auditFilaStatus').textContent");
+      await rodar('new Promise(r => setTimeout(r, 500))');
+    }
+    return await rodar("document.getElementById('auditFilaStatus').textContent");
+  };
+  const falhasDaRodada = async () => await rodar("JSON.stringify((window.__painelDebug() || {}).falhas)");
+
+  // com a opção desligada a auditoria não mexe na tela da conta
+  await rodar("window.__coletas = []");
+  await rodar("document.getElementById('auditComCorreio').checked = false");
+  await filtrarPor('todos');
+  await escolherSo('MarinaSilva');
+  await rodar("document.getElementById('btnAuditAuditar').click()");
+  const statusSemColeta = await esperarFila();
+  if (!/^fila: /.test(statusSemColeta)) console.log('fila não terminou:', statusSemColeta, await falhasDaRodada(), '| códigos:', await rodar("JSON.stringify((window.__codigosRecebidos || []).slice(-3))"));
+  console.log('depuração OFF — status:', statusSemColeta, '| debug:', await rodar("JSON.stringify(window.__painelDebug())"), '| seleção:', await rodar("document.getElementById('auditSelInfo').textContent"));
+  checar('a auditoria sem a opção termina sem falha', statusSemColeta.indexOf('fila: 1/1 auditada') === 0, statusSemColeta);
+  checar('sem a opção, a auditoria não mexe no correio', (await rodar("JSON.stringify(window.__coletas)")) === '[]', await rodar("JSON.stringify(window.__coletas)"));
+
+  // com a opção ligada, a mesma auditoria já pega o correio e abre os baús
+  await rodar("window.__coletas = []");
+  await rodar("document.getElementById('auditComCorreio').checked = true");
+  await escolherSo('MarinaSilva');
+  await rodar("document.getElementById('btnAuditAuditar').click()");
+  const statusComColeta = await esperarFila();
+  console.log('ON:', statusComColeta, await falhasDaRodada(), '| códigos:', await rodar("JSON.stringify((window.__codigosRecebidos || []).slice(-4))"), '| mapa tem marina:', await rodar("JSON.stringify(Object.keys(window.__uidPorEmail || {}).filter((e) => /marina/.test(e)))"));
+  console.log('depuração ON — status:', statusComColeta, '| debug:', await rodar("JSON.stringify(window.__painelDebug())"), '| seleção:', await rodar("document.getElementById('auditSelInfo').textContent"));
+  checar('a auditoria com a opção também termina sem falha', statusComColeta.indexOf('fila: 1/1 auditada') === 0, statusComColeta);
+  checar('com a opção, a auditoria chama a coleta na aba', /marina/i.test(await rodar("JSON.stringify(window.__coletas)")), await rodar("JSON.stringify(window.__coletas)"));
+
+  const contasGravadas = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros;
+  const contaMarina = contasGravadas.find((r) => /MarinaSilva/.test(r.nick || ''));
+  checar('o registro guarda o que o correio rendeu', !!contaMarina && !!contaMarina.correio && contaMarina.correio.pegas === 14 && contaMarina.correio.cartas === 14, JSON.stringify(contaMarina && contaMarina.correio));
+  checar('o registro guarda o que os baús renderam', !!contaMarina && !!contaMarina.baus && contaMarina.baus.abertos === 7 && contaMarina.baus.herois === 2, JSON.stringify(contaMarina && contaMarina.baus));
+  checar('o registro guarda quando foi a coleta', !!contaMarina && contaMarina.correioBausEm > 0, String(contaMarina && contaMarina.correioBausEm));
+
+  await rodar("(() => { const l = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /MarinaSilva/.test(r.textContent)); const jaTem = l && l.nextElementSibling && /audit-row-detail/.test(l.nextElementSibling.className); if (l && !jaTem) l.querySelector('.audit-btn-expand').click(); return true; })()");
+  await rodar('new Promise(r => setTimeout(r, 400))');
+  const fichaColeta = await rodar("(() => { const l = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /MarinaSilva/.test(r.textContent)); if (!l) return 'sem linha'; const prox = l.nextElementSibling; const detalhe = (prox && prox.querySelector ? prox.querySelector('.audit-detail') : null) || l.querySelector('.audit-detail'); return detalhe ? detalhe.textContent.replace(/\\s+/g, ' ').slice(0, 900) : 'sem ficha aberta'; })()");
+  checar('a ficha mostra o correio e os baús', /Correio e baús/.test(fichaColeta) && /14 de 14 carta/.test(fichaColeta), fichaColeta);
+  const seloColeta = await rodar("(() => { const l = [...document.querySelectorAll('#auditRows tr.audit-row')].find((r) => /MarinaSilva/.test(r.textContent)); const t = l && l.querySelector('.audit-coleta-tag'); return t ? t.textContent : ''; })()");
+  checar('a linha ganha o selo da coleta', seloColeta.indexOf('📮 14/14 · 🎁 7') === 0, seloColeta);
+
+  // rodada só de coleta (botão próprio): também resgata os cupons que faltam
+  await rodar("window.__coletas = []");
+  await escolherSo('ThiagoSantos');
+  await rodar("document.getElementById('btnAuditCorreioBaus').click()");
+  const statusColeta = await esperarFila();
+  checar('a rodada de correio e baús termina', statusColeta.indexOf('fila: 1/1 com correio e baús concluídos') === 0, statusColeta);
+
+  const historicoColeta = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-historico.json'), 'utf8')).execucoes.find((e) => e.tipo === 'correio_baus');
+  checar('o histórico grava a rodada de coleta', !!historicoColeta && historicoColeta.total === 1 && historicoColeta.ok === 1, JSON.stringify(historicoColeta && [historicoColeta.tipo, historicoColeta.total, historicoColeta.ok]));
+  checar('o histórico conta o que a coleta rendeu', !!historicoColeta && String((historicoColeta.contas[0] || {}).resultado || '').indexOf('14/14 carta(s)') >= 0, JSON.stringify((historicoColeta.contas[0] || {}).resultado));
+  const botaoCsv = await rodar("(() => { const b = document.getElementById('btnAuditExportCsv'); return b ? 'tem' : 'sem'; })()");
+  checar('o botão de CSV continua no painel', botaoCsv === 'tem', botaoCsv);
 
   const errosPainel = await rodar("(() => { const t = document.getElementById('auditToast'); return t ? t.textContent : ''; })()");
   if (errosPainel && /Não consegui|Falha/.test(errosPainel)) checar('nenhum erro de painel', false, errosPainel);

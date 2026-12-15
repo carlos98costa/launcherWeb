@@ -29,6 +29,8 @@
     selInfo: document.getElementById('auditSelInfo'),
     btnAuditar: document.getElementById('btnAuditAuditar'),
     btnCupons: document.getElementById('btnAuditCupons'),
+    btnCorreioBaus: document.getElementById('btnAuditCorreioBaus'),
+    comCorreio: document.getElementById('auditComCorreio'),
     btnCuponsEditor: document.getElementById('btnAuditCuponsEditor'),
     btnCuponsSalvar: document.getElementById('btnAuditCuponsSalvar'),
     btnCuponsFechar: document.getElementById('btnAuditCuponsFechar'),
@@ -213,6 +215,8 @@
     else if (temContagem) categoria = parcial ? 'parcial' : 'ruim';
     else if (/bloquead|n[ãa]o logou|n[ãa]o confirmada|falhou|erro/i.test(erro + ' ' + statusTexto)) categoria = 'falha';
 
+    const correio = bruto.correio && typeof bruto.correio === 'object' ? bruto.correio : null;
+    const baus = bruto.baus && typeof bruto.baus === 'object' ? bruto.baus : null;
     const criadoEm = Number(bruto.criadoEm || bruto.createdAt) || 0;
     const atualizadoEm = Number(bruto.atualizadoEm || bruto.updatedAt || criadoEm) || criadoEm;
 
@@ -255,6 +259,9 @@
         return mapa;
       })(),
       temContagem,
+      correio,
+      baus,
+      correioBausEm: Number(bruto.correioBausEm) || 0,
       criadoEm,
       atualizadoEm,
     };
@@ -608,6 +615,49 @@
       ),
     );
 
+    if (registro.correio || registro.baus) {
+      const c = registro.correio || {};
+      const b = registro.baus || {};
+      const raridades = Object.entries(b.raridades || {});
+      blocos.push(
+        h(
+          'section',
+          { class: 'audit-coleta' },
+          h('b', { text: '📮 Correio e baús' }),
+          h('small', {
+            text:
+              'última vez ' + fmtData(registro.correioBausEm) +
+              (b.restantes != null ? ' · sobrou(aram) ' + b.restantes + ' baú(s) no painel' : ''),
+          }),
+          h('p', {
+            text: c.cartas
+              ? `${c.pegas || 0} de ${c.cartas} carta(s) pega(s)` + (c.pendentes ? ` · ${c.pendentes} ainda no correio` : ' · correio em ordem')
+              : 'nenhuma carta no correio',
+          }),
+          (b.abertos || b.herois || raridades.length)
+            ? h('p', {
+                text:
+                  `${b.abertos || 0} baú(s) aberto(s)` +
+                  (b.herois ? ` · ${b.herois} herói(s) saíram dos baús` : '') +
+                  (raridades.length ? ' · ' + raridades.map(([r, n]) => r + ' ×' + n).join(', ') : ''),
+              })
+            : null,
+          b.nomes && b.nomes.length
+            ? h('ul', { class: 'audit-coleta-nomes' }, ...b.nomes.slice(0, 8).map((nome) => h('li', { text: nome })))
+            : null,
+          b.parou || b.aviso
+            ? h('p', {
+                class: 'audit-detail-aviso',
+                text: (b.parou ? 'parou: ' + b.parou : '') + (b.aviso ? (b.parou ? ' · ' : '') + b.aviso : ''),
+              })
+            : null,
+          c.resumo && c.resumo.length
+            ? h('ul', { class: 'audit-coleta-cartas' }, ...c.resumo.slice(0, 6).map((t) => h('li', { text: t })))
+            : null,
+        ),
+      );
+    }
+
     return h('div', { class: 'audit-detail' }, ...blocos);
   }
 
@@ -690,6 +740,19 @@
           { class: 'audit-cell-conta' },
           h('b', { text: registro.nick || '(sem nick)' }),
           h('small', { text: registro.email || '(sem e-mail salvo)' }),
+          registro.correio || registro.baus
+            ? h('span', {
+                class: 'audit-coleta-tag' + (registro.baus && registro.baus.restantes ? ' is-faltando' : ''),
+                title:
+                  'última coleta ' + fmtData(registro.correioBausEm) +
+                  ' · cartas ' + ((registro.correio && registro.correio.pegas) || 0) + '/' + ((registro.correio && registro.correio.cartas) || 0) +
+                  ' · baús ' + ((registro.baus && registro.baus.abertos) || 0) +
+                  (registro.baus && registro.baus.restantes != null ? ' · restam ' + registro.baus.restantes : ''),
+                text:
+                  '📮 ' + ((registro.correio && registro.correio.pegas) || 0) + '/' + ((registro.correio && registro.correio.cartas) || 0) +
+                  ' · 🎁 ' + ((registro.baus && registro.baus.abertos) || 0),
+              })
+            : null,
           registro.cuponsTotal
             ? h('span', {
                 class: 'audit-cupom-tag' + (registro.cuponsPendentes.length ? ' is-faltando' : ' is-completo'),
@@ -760,6 +823,7 @@
         : `↻ Auditar ${estado.selecionados.size || ''} selecionada(s)`.replace('  ', ' ');
     }
     if (el.btnLimparSel) el.btnLimparSel.disabled = estado.selecionados.size === 0 || !!estado.fila;
+    if (el.btnCorreioBaus) el.btnCorreioBaus.disabled = estado.selecionados.size === 0 || !!estado.fila;
     if (el.btnCupons) {
       el.btnCupons.disabled = estado.selecionados.size === 0 || !!estado.fila;
       const quantos = cuponsDaConfig().length;
@@ -771,7 +835,7 @@
     if (el.btnCancelarFila) el.btnCancelarFila.hidden = !estado.fila;
     if (el.filaStatus) {
       el.filaStatus.textContent = estado.fila
-        ? `${estado.fila.acao === 'cupons' ? 'resgatando' : 'auditando'} ${estado.fila.passo}/${estado.fila.total}` +
+        ? `${estado.fila.acao === 'cupons' ? 'resgatando' : estado.fila.acao === 'correio_baus' ? 'coletando correio e abrindo baús' : 'auditando'} ${estado.fila.passo}/${estado.fila.total}` +
           (estado.fila.paralelas > 1 ? ` (${estado.fila.ativas} em paralelo)` : '') +
           `: ${[...estado.fila.atual].join(', ')}` +
           (estado.fila.falhas ? ` · ${estado.fila.falhas} falha(s)` : '')
@@ -1291,8 +1355,9 @@
     if (diag) diag.fase = qual;
   }
 
-  async function comContaAberta(registro, { fecharAba: deveFechar, avisar, diag }, trabalho) {
+  async function comContaAberta(registro, { fecharAba: deveFechar, avisar, diag, exigirUid }, trabalho) {
     fase(diag, 'preparando');
+    if (exigirUid && (typeof registro.uid !== 'string' || !registro.uid.trim())) throw new Error('UID esperado ausente; operação bloqueada');
     const grade = window.__viGrade;
     if (!grade) throw new Error('a grade do launcher não respondeu');
 
@@ -1331,6 +1396,7 @@
       const uid = await esperarLogin(webview, registro.uid, precisaNavegar ? 70000 : 30000);
       if (!uid) throw new Error('a conta não logou a tempo (aba ' + aba + ')');
       if (registro.uid && uid !== registro.uid) {
+        if (exigirUid) throw new Error('UID divergente; operação bloqueada');
         avisar?.(`atenção: a aba ${aba} logou como ${String(uid).slice(0, 8)}…, não ${String(registro.uid).slice(0, 8)}…`);
       }
 
@@ -1372,6 +1438,37 @@
     };
     if (!ok) return { ...base, erro: erro || 'não deu para auditar' };
 
+    if (ficha && (ficha.correio || ficha.baus)) {
+      const c = ficha.correio || {};
+      const b = ficha.baus || {};
+      const partes = [];
+      if (c.cartas) partes.push(`${c.pegas || 0}/${c.cartas} carta(s)`);
+      else if (c.pendentes === 0 && c.cartas) partes.push('correio já estava pego');
+      if (b.abertos) partes.push(`${b.abertos} baú(s) aberto(s)`);
+      if (b.restantes != null) partes.push(`restam ${b.restantes} baú(s)`);
+      if (b.herois) partes.push(`${b.herois} herói(s) nos baús`);
+      if (b.parou) partes.push('parou: ' + b.parou);
+      const contagens = ficha.contagens || null;
+      const supremos = contagens && contagens.supremos ? contagens.supremos.total : null;
+      const fichaLida = Array.isArray(ficha.herois) && ficha.herois.length > 0;
+      const resultado = (fichaLida && supremos != null ? `${supremos} supremo(s) · ` : '') + (partes.join(' · ') || 'nada a pegar');
+      return {
+        ...base,
+        resultado,
+        erro: ficha.erroColeta || undefined,
+        achou: {
+          supremos,
+          cartas: c.cartas || 0,
+          cartasPegas: c.pegas || 0,
+          baus: b.abertos || 0,
+          bausRestantes: b.restantes != null ? b.restantes : null,
+          heroisDeBau: b.herois || 0,
+          raridades: b.raridades || {},
+          cupons: ficha.cupons ? Object.keys(ficha.cupons).filter((x) => ficha.cupons[x] && ficha.cupons[x].r === 'ok').length : null,
+        },
+      };
+    }
+    if (ficha && ficha.resultadoCorreioBaus) return { ...base, resultado: 'Correio e baús concluídos' };
     const contagens = ficha && ficha.contagens ? ficha.contagens : null;
     const itens = Array.isArray(ficha && ficha.itens) ? ficha.itens : [];
     const herois = Array.isArray(ficha && ficha.herois) ? ficha.herois : [];
@@ -1442,12 +1539,92 @@
     });
   }
 
+  /**
+   * Pega o Correio e abre os baús desta conta. Quem faz isso é o auditor, dentro da
+   * aba da conta: a identidade é conferida em comContaAberta (o save da aba tem de ser
+   * o mesmo uid do registro — por isso exigirUid). opcoes.cupons = true resgata também
+   * os cupons que faltam, no mesmo passe pelo Correio.
+   */
+  function correioEBausNaConta(registro, opcoes) {
+    return comContaAberta(registro, { ...opcoes, exigirUid: true }, async (webview) => {
+      const lista = opcoes && opcoes.comCupons ? cuponsDaConfig() : [];
+      fase(opcoes && opcoes.diag, 'correio e baús');
+      const coleta = await webview.executeJavaScript(
+        '(window.__viAuditor && window.__viAuditor.cuidarDaConta) ? window.__viAuditor.cuidarDaConta(' +
+          JSON.stringify({ cupons: lista, jaFeitos: (registro && registro.cupons) || {} }) +
+          ') : null',
+        true,
+      );
+      if (!coleta) throw new Error('a aba não tem o auditor (página fora do Valor Idle?)');
+      return gravarColeta(registro, coleta);
+    });
+  }
+
+  /** grava no registro o que a coleta de correio/baús rendeu (e os cupons, se houve) */
+  async function gravarColeta(registro, coleta) {
+    if (coleta && coleta.erro) throw new Error(coleta.erro);
+    const carne = {
+      uid: registro.uid,
+      email: registro.email,
+      nick: registro.nick,
+      correio: (coleta && coleta.correio) || null,
+      baus: (coleta && coleta.baus) || null,
+      correioBausEm: Date.now(),
+      atualizadoEm: Date.now(),
+    };
+    if (coleta && coleta.cupons) {
+      carne.cupons = coleta.cupons;
+      carne.cuponsEm = coleta.cuponsEm || Date.now();
+    }
+    await window.launcher.viMerge([carne]);
+    return coleta;
+  }
+
+  /** audita a conta e, na mesma aba, já pega o correio e abre os baús */
+  function auditarECuidarNaConta(registro, opcoes) {
+    return comContaAberta(registro, opcoes, async (webview) => {
+      const ficha = await lerContaDaAba(webview);
+      await window.launcher.viMerge([ficha]);
+      fase(opcoes && opcoes.diag, 'correio e baús');
+      let coleta = null;
+      let erroColeta = '';
+      try {
+        coleta = await webview.executeJavaScript(
+          '(window.__viAuditor && window.__viAuditor.cuidarDaConta) ? window.__viAuditor.cuidarDaConta(' +
+            JSON.stringify({ cupons: cuponsDaConfig(), jaFeitos: (registro && registro.cupons) || {} }) +
+            ') : null',
+          true,
+        );
+        if (!coleta) throw new Error('a aba não tem o auditor (página fora do Valor Idle?)');
+        await gravarColeta(registro, coleta);
+      } catch (err) {
+        // a auditoria já está gravada; a coleta é um extra — segue e conta o motivo
+        erroColeta = String((err && err.message) || err);
+      }
+      return {
+        ...ficha,
+        correio: coleta && coleta.correio,
+        baus: coleta && coleta.baus,
+        cupons: (coleta && coleta.cupons) || ficha.cupons,
+        cuponsNovos: coleta && coleta.cuponsNovos,
+        erroColeta,
+      };
+    });
+  }
+
   async function rodarFila(acao) {
     if (estado.fila) return toast('Já existe uma fila rodando', 'erro');
     const chaves = [...estado.selecionados];
     if (!chaves.length) return toast('Selecione as contas primeiro (ou use “selecionar todas”)', 'erro');
     const comCupons = acao === 'cupons';
-    const trabalhar = comCupons ? cuponsNaConta : auditarUmaConta;
+    const comCorreioBaus = acao === 'correio_baus';
+    // na auditoria o usuário escolhe se, junto com a leitura, já pega o Correio e abre os baús
+    const querColeta = comCorreioBaus || (acao === 'auditar' && (!el.comCorreio || el.comCorreio.checked));
+    const trabalhar = comCorreioBaus
+      ? (registro, opcoes) => correioEBausNaConta(registro, { ...opcoes, comCupons: true })
+      : querColeta ? auditarECuidarNaConta
+      : comCupons ? cuponsNaConta
+      : auditarUmaConta;
 
     const fecharAbas = !el.fecharAbas || el.fecharAbas.checked;
     const porChave = new Map(normalizados().map((registro) => [registro.chave, registro]));
@@ -1469,7 +1646,7 @@
       ativas: 0,
       atual: new Set(),
       paralelas,
-      acao: comCupons ? 'cupons' : 'auditar',
+      acao: comCorreioBaus ? 'correio_baus' : comCupons ? 'cupons' : 'auditar',
       cancelar: false,
     };
     estado.filaResumo = '';
@@ -1481,8 +1658,8 @@
     let corrida = null;
     try {
       corrida = await window.launcher.histIniciar({
-        tipo: comCupons ? 'cupons' : 'auditar',
-        oQue: comCupons ? 'Resgate de cupons' : 'Auditoria',
+        tipo: comCorreioBaus ? 'correio_baus' : comCupons ? 'cupons' : 'auditar',
+        oQue: comCorreioBaus ? 'Coleta de correio e abertura de baús' : comCupons ? 'Resgate de cupons' : 'Auditoria',
         total: alvos.length,
         paralelas,
         inicio: Date.now(),
@@ -1547,7 +1724,7 @@
 
     const cancelada = !!estado.fila.cancelar;
     const resumo =
-      `fila: ${auditadas}/${alvos.length} ${comCupons ? 'com cupons rodados' : 'auditada(s)'}` +
+      `fila: ${auditadas}/${alvos.length} ${comCorreioBaus ? 'com correio e baús concluídos' : comCupons ? 'com cupons rodados' : 'auditada(s)'}` +
       `${falhas ? `, ${falhas} falha(s)` : ''}` +
       (paralelas > 1 ? ` · ${paralelas} abas ao mesmo tempo` : '') +
       (cancelada ? ' · cancelada' : '');
@@ -1773,7 +1950,8 @@
     const cabecalho = [
       'nick', 'email', 'status', 'veredito', 'miticos_itens', 'miticos_herois',
       'supremos_itens', 'supremos_herois', 'herois_supremos', 'herois_miticos',
-      'uid', 'cupons', 'cupons_faltando', 'criada_em', 'atualizada_em',
+      'uid', 'cupons', 'cupons_faltando', 'cartas', 'cartas_pegas', 'baus_abertos',
+      'baus_restantes', 'coletado_em', 'criada_em', 'atualizada_em',
     ];
     const linhas = normalizados().map((registro) => {
       const supremos = registro.heroisLidos.filter((heroi) => Number(heroi.r) === 6).map((heroi) => heroi.nome);
@@ -1792,6 +1970,11 @@
         registro.uid,
         registro.cuponsTotal ? registro.cuponsOk.length + '/' + registro.cuponsTotal : '',
         registro.cuponsPendentes.join(' | '),
+        (registro.correio && registro.correio.cartas) || 0,
+        (registro.correio && registro.correio.pegas) || 0,
+        (registro.baus && registro.baus.abertos) || 0,
+        registro.baus && registro.baus.restantes != null ? registro.baus.restantes : '',
+        registro.correioBausEm ? new Date(registro.correioBausEm).toISOString() : '',
         registro.criadoEm ? new Date(registro.criadoEm).toISOString() : '',
         registro.atualizadoEm ? new Date(registro.atualizadoEm).toISOString() : '',
       ].map(ESCAPE_CSV).join(';');
@@ -1892,6 +2075,7 @@
   });
   el.btnAuditar?.addEventListener('click', () => void rodarFila('auditar'));
   el.btnCupons?.addEventListener('click', () => void rodarFila('cupons'));
+  el.btnCorreioBaus?.addEventListener('click', () => void rodarFila('correio_baus'));
   el.btnCuponsEditor?.addEventListener('click', () => {
     const aberto = el.cuponsEditor.hidden;
     el.cuponsEditor.hidden = !aberto;

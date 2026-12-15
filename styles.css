@@ -1045,6 +1045,51 @@ body[data-view="audit"] #grid {
   box-shadow: 0 0 0 2px rgba(230, 184, 0, 0.12);
 }
 
+.audit-coleta-tag {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(63, 224, 197, 0.1);
+  color: #3fe0c5;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.audit-coleta-tag.is-faltando {
+  background: rgba(255, 210, 90, 0.12);
+  color: #ffd25a;
+}
+
+.audit-coleta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: 11.5px;
+}
+
+.audit-coleta small {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.audit-coleta-nomes,
+.audit-coleta-cartas {
+  margin: 0;
+  padding-left: 16px;
+  color: #cfcfcf;
+  font-size: 11px;
+}
+
+.audit-coleta-nomes li,
+.audit-coleta-cartas li {
+  margin: 1px 0;
+}
+
 .audit-historico[hidden] {
   display: none;
 }

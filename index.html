@@ -137,6 +137,7 @@
       <button id="btnAuditCancelarFila" class="btn-mini" type="button" title="Interromper a fila depois da conta atual" hidden>■ Parar fila</button>
       <button id="btnAuditLimparSel" class="btn-mini" type="button" title="Limpar a seleção">Limpar seleção</button>
       <button id="btnAuditCupons" class="btn-mini" type="button">🎟 Resgatar cupons</button>
+      <button id="btnAuditCorreioBaus" class="btn-mini" type="button" title="Pega todas as cartas do Correio (os prêmios dos códigos) e abre os baús das contas selecionadas, e ainda resgata os cupons que faltam">📮 Coletar correio e abrir baús</button>
       <button id="btnAuditCuponsEditor" class="btn-mini" type="button" title="Editar a lista de cupons do launcher">🎟 lista (<span id="auditCuponsQtd">10</span>)</button>
       <button id="btnAuditHistorico" class="btn-mini" type="button" title="Ver o que aconteceu nas rodadas: tempo, resultado e os logs de quem falhou">🗂 Histórico (<span id="auditHistoricoQtd">0</span>)</button>
       <label class="audit-bulk-check" title="Quantas contas auditar ao mesmo tempo. Sem limite: o launcher cria as abas que faltarem.">
@@ -146,6 +147,10 @@
       <label class="audit-bulk-check">
         <input type="checkbox" id="auditFecharAbas" checked />
         <span>fechar a aba ao terminar cada conta</span>
+      </label>
+      <label class="audit-bulk-check" title="Depois de auditar, pega todas as cartas do Correio, abre os baús da conta e resgata os cupons que faltam">
+        <input type="checkbox" id="auditComCorreio" checked />
+        <span>auditar já pegando correio e abrindo baús</span>
       </label>
       <span id="auditFilaStatus" class="audit-run-status"></span>
     </div>

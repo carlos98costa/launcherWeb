@@ -11,6 +11,8 @@ const { criarHistorico, prepararExecucao, MAX_EXECUCOES, MAX_LOG } = require('./
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vi-historico-'));
 const hist = criarHistorico(dir);
 
+assert.strictEqual(prepararExecucao({ tipo: 'correio_baus', oQue: 'Coleta de correio e abertura de baús' }).tipo, 'correio_baus');
+
 // 1) abre uma execução: já fica gravada, marcada como em andamento
 const aberta = hist.iniciar({ tipo: 'auditar', total: 2, paralelas: 3, inicio: 1_700_000_000_000 });
 assert.ok(aberta.id, 'gera id');

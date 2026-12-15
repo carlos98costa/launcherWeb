@@ -34,12 +34,24 @@
      o motivo da recusa como erro na chamada ('mk code'). Aqui a gente guarda, por código, o
      resultado de cada tentativa — assim uma conta antiga só tenta o que ainda não foi resgatado. */
   var CUPOM_REGRAS = [
-    ['ja-usado', /j[aá]\s*(foi\s*)?(usad|utiliz|resgat|peg)/i],
-    ['expirado', /expir/i],
-    ['encerrado', /encerrad|acabou|esgotad|indispon|limite atingido/i],
-    ['invalido', /inv[aá]lid|n[aã]o existe|n[aã]o encontrad|n[aã]o reconhec/i],
-    ['sem-login', /entre na conta|login|sess/i]
+    ['ja-usado', /j[aá]\s*usou|j[aá]\s*foi usado por voc/i],
+    ['esgotado', /todo mundo que podia/i],
+    ['bloqueado', /muitos c[óo]digos errados|espere 1 hora/i],
+    ['expirado', /venceu|expir/i],
+    ['invalido', /inv[aá]lid|n[aã]o existe/i],
+    ['sem-login', /entre na conta|fa[çc]a login|sess[ãa]o/i]
   ];
+
+  /** o jogo só conta o resgate quando o aviso diz que o prêmio chegou no Correio */
+  function classificarResgate(texto) {
+    var t = String(texto || '');
+    if (!t) return 'sem-resposta';
+    if (/aceito|chegou no seu correio/i.test(t)) return 'ok';
+    var i;
+    for (i = 0; i < CUPOM_REGRAS.length; i++) if (CUPOM_REGRAS[i][1].test(t)) return CUPOM_REGRAS[i][0];
+    return 'erro';
+  }
+
 
   function normalizarCupom(c) {
     var s = String(c == null ? '' : c).toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -63,23 +75,31 @@
   }
 
   /**
-   * Tenta os cupons da lista que ainda não foram resgatados com sucesso nesta conta.
-   * Devolve o mapa completo (código → {r, msg, em}) para guardar no registro.
+   * Resgata cupons pela TELA do Correio (é assim que o jogo faz: campo #postCodeIn +
+   * botão [data-act=postCode] → o resultado vem no aviso de #toasts). Pula o que já
+   * foi resgatado com sucesso nesta conta e devolve o mapa completo para guardar.
    */
-  async function resgatarCupons(V, lista, jaFeitos) {
-    var feitos = Object.assign({}, jaFeitos || {}), tentados = 0, novos = 0, i, code, erro, r;
+  async function resgatarCupons(lista, jaFeitos, jaAberto) {
+    var feitos = Object.assign({}, jaFeitos || {}), tentados = 0, novos = 0, i, code, aviso, r;
+    if (!jaAberto) await abrirCorreio();
     for (i = 0; i < lista.length; i++) {
       code = normalizarCupom(lista[i]);
       if (!code) continue;
       if (feitos[code] && feitos[code].r === 'ok') continue;
+      var campo = document.getElementById('postCodeIn');
+      var envia = document.querySelector('.m-post [data-act="postCode"]');
+      if (!campo || !envia) { feitos[code] = { r: 'erro', msg: 'sem campo de código no Correio', em: Date.now() }; continue; }
       tentados += 1;
-      erro = null;
-      try { await V.mkCall('code', { code: code }); } catch (e) { erro = (e && e.message) || String(e); }
-      r = erro ? classificarCupom(erro) : 'ok';
-      feitos[code] = { r: r, msg: erro ? String(erro).slice(0, 140) : null, em: Date.now() };
+      limparToasts();
+      campo.value = code;
+      campo.dispatchEvent(new Event('input', { bubbles: true }));
+      envia.click();
+      aviso = await esperarAviso(null, 40);
+      r = classificarResgate(aviso || '');
+      feitos[code] = { r: r, msg: aviso ? String(aviso).slice(0, 140) : null, em: Date.now() };
       if (r === 'ok') novos += 1;
-      out('cupom ' + code + ': ' + (r === 'ok' ? 'aceito' : r + (erro ? ' (' + erro + ')' : '')));
-      await wait(600);
+      out('cupom ' + code + ': ' + r + (aviso ? ' (' + aviso + ')' : ' (o jogo não respondeu)'));
+      await wait(900);
     }
     return { cupons: feitos, tentados: tentados, novos: novos };
   }
@@ -1042,30 +1062,361 @@
     passo();
   }
 
-  /* ---------- boot ---------- */
+  /* ---------- boot ----------
+     O jogo não expõe API nenhuma em window (nada de __VI): o que se espera é a TELA
+     do jogo ficar de pé — o botão do Correio no HUD, ou o save já gravado. */
+  function jogoDePe() {
+    if (window.__viForcarHost) return true;   // costura usada pelos testes do launcher
+    if (document.querySelector('[data-act="postOpen"]')) return true;
+    try {
+      var i;
+      if (localStorage.length) {
+        for (i = 0; i < localStorage.length; i++) if (/valor-idle-save-v1/.test(localStorage.key(i) || '')) return true;
+        return false;
+      }
+      return Object.keys(localStorage).some(function (k) { return /valor-idle-save-v1/.test(k); });
+    } catch (e) { return false; }
+  }
   var t0 = Date.now();
   (function tenta() {
-    if (!window.__VI || !window.__VI.ACCT) {
-      if (Date.now() - t0 > 90000) { P('desisti: o jogo não expôs o __VI nesta página'); return; }
-      return setTimeout(tenta, 1000);
+    if (!jogoDePe()) {
+      if (Date.now() - t0 > 60000) { P('desisti: o jogo não carregou nesta página'); return; }
+      return setTimeout(tenta, 800);
     }
-    if (window.__launcherViAudit) botaoMini(); else painel();
-    marLoad();
+    try {
+      if (window.__launcherViAudit) botaoMini(); else painel();
+      marLoad();
+    } catch (e) {
+      // a interface é um extra: se falhar, o que o launcher precisa continua de pé
+      P('não consegui montar a interface: ' + (e && e.message));
+    }
     P('auditor v5 pronto');
     if (MAR.ativo) {                                        /* retomou depois de um reload */
       if (MAR.i >= MAR.n) { MAR.ativo = 0; marSave(); out('maratona já concluída'); return; }
       out('retomando maratona: ' + (MAR.i + 1) + '/' + MAR.n);
-      if (window.__VI.ACCT().user) {
-        sairOuRecarregar().then(function (ok) { if (ok) passo(); });
-      } else {
-        setTimeout(passo, 2000);
-      }
+      setTimeout(passo, 2000);
     }
   })();
 
+  /* ---------- correio (pegar tudo) e baús (abrir) ----------
+     Nada aqui usa API do jogo: ele não expõe nenhuma. O caminho é a própria tela —
+     as ações que o jogo escuta em [data-act] — e a resposta vem nos avisos que o
+     jogo mostra em #toasts .toast (3,6 s cada). Mapa descoberto sondando a página logada:
+       correio: [data-act=postOpen] abre #modalBox.m-post (uma carta por .pst-m,
+                [data-act=postGet] pega uma, [data-act=postAll] pega todas,
+                #postCodeIn + [data-act=postCode] resgata cupom)
+       baús:    [data-act=hudChest] abre #modalBox.m-cxg com #cxgBtns:
+                openAllVip (VIP: abre todos) · openMany (abre o tanto de data-n) ·
+                openAuto (abre um atrás do outro, sozinho) · openW10 (baú branco x10)
+     O jogo marca .cxg.done quando a leva de baús terminou. */
+
+  /** trava uma operação de tela por vez (a fila do launcher usa paralelismo entre abas) */
+  var coletaDomAtiva = false;
+
+  function toastsLidos() {
+    return Array.prototype.map.call(document.querySelectorAll('#toasts .toast'), function (t) {
+      return String(t.textContent || '').replace(/\s+/g, ' ').trim();
+    });
+  }
+  function limparToasts() {
+    // remove os avisos um a um: assim funciona igual no jogo e num DOM de teste
+    Array.prototype.forEach.call(document.querySelectorAll('#toasts .toast'), function (t) {
+      try {
+        if (t.remove) t.remove();
+        else if (t.parentNode) t.parentNode.removeChild(t);
+      } catch (e) {}
+    });
+  }
+  function caixaVisivel(classe) {
+    var el = document.querySelector('#modalBox.' + classe);
+    return el && el.offsetParent !== null ? el : null;
+  }
+  function fecharModais() {
+    var b = document.querySelector('.modal-box [data-act="closeModal"]');
+    if (b) { try { b.click(); } catch (e) {} }
+  }
+  async function esperarQue(fn, tentativas, espera, mensagem) {
+    var i, v;
+    for (i = 0; i < tentativas; i++) {
+      try { v = fn(); } catch (e) { v = null; }
+      if (v) return v;
+      await wait(espera);
+    }
+    if (mensagem) throw new Error(mensagem);
+    return null;
+  }
+  /** espera um aviso novo do jogo (padrao null = qualquer aviso) */
+  async function esperarAviso(padrao, tentativas) {
+    var i, j, textos;
+    for (i = 0; i < tentativas; i++) {
+      textos = toastsLidos();
+      for (j = 0; j < textos.length; j++) if (!padrao || padrao.test(textos[j])) return textos[j];
+      await wait(400);
+    }
+    return null;
+  }
+  async function abrirCorreio() {
+    if (caixaVisivel('m-post')) return;
+    var botao = document.querySelector('[data-act="postOpen"]') || document.getElementById('postBtn');
+    if (!botao) throw new Error('não achei o botão do Correio nesta tela');
+    botao.click();
+    await esperarQue(function () {
+      return caixaVisivel('m-post') && (document.querySelector('.m-post .pst-list') || document.querySelector('.m-post .pst-empty'));
+    }, 60, 250, 'o Correio não abriu');
+  }
+
+  /** pega todas as cartas do Correio e anota o que havia */
+  async function coletarCorreio(r) {
+    await abrirCorreio();
+    var vazio = document.querySelector('.m-post .pst-empty');
+    if (vazio && /não está ligado|sem conex|nenhuma carta/i.test(vazio.textContent || '')) {
+      r.correio.aviso = String(vazio.textContent).replace(/\s+/g, ' ').trim().slice(0, 160);
+    }
+    var cartas = document.querySelectorAll('.m-post .pst-list .pst-m');
+    var pendentes = Array.prototype.filter.call(cartas, function (c) { return !/\bgot\b/.test(c.className); });
+    r.correio.cartas = cartas.length;
+    r.correio.pendentes = pendentes.length;
+    Array.prototype.slice.call(cartas, 0, 12).forEach(function (c) {
+      r.correio.resumo.push(String(c.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 90));
+    });
+    if (!pendentes.length) { out('correio: ' + cartas.length + ' carta(s), todas já pegas'); return; }
+    // o servidor responde em duas etapas: enquanto carrega o jogo DESABILITA os botões
+    await esperarQue(function () {
+      var b = document.querySelector('.m-post [data-act="postAll"]') || document.querySelector('.m-post .pst-list [data-act="postGet"]');
+      if (b && !b.disabled) return b;
+      var vazio = document.querySelector('.m-post .pst-empty');
+      if (vazio && /nenhuma carta|não está ligado|indispon/i.test(vazio.textContent || '')) return vazio;
+      return null;
+    }, 60, 400, null);
+
+    var todas = document.querySelector('.m-post [data-act="postAll"]');
+    if (todas && !todas.disabled) {
+      limparToasts();
+      todas.click();
+      var aviso = await esperarAviso(/carta|prêmio|não/i, 60);
+      var m = /(\d+)\s*cartas?\s*aberta/i.exec(aviso || '');
+      r.correio.pegas = m ? Number(m[1]) : 0;
+      r.correio.aviso = (aviso || r.correio.aviso || '').slice(0, 160);
+      out('correio: pegar tudo → ' + (aviso || 'o jogo não respondeu'));
+      await wait(700);
+    }
+    // sobra carta? (o "pegar tudo" desaparece quando só resta uma) pega uma a uma
+    var voltas = 0;
+    while (voltas++ < 40) {
+      var uma = document.querySelector('.m-post .pst-list [data-act="postGet"]');
+      if (!uma || uma.disabled) break;
+      limparToasts();
+      uma.click();
+      var aviso2 = await esperarAviso(null, 25);
+      if (aviso2 && /inv[aá]lid|carta/i.test(aviso2) === false && /erro/i.test(aviso2)) { out('correio: carta recusada — ' + aviso2); break; }
+      r.correio.pegas += 1;
+      await wait(500);
+      if (!document.querySelector('.m-post .pst-list .pst-m')) break;
+    }
+    out('correio: ' + r.correio.cartas + ' carta(s), ' + r.correio.pegas + ' pega(s)');
+    try { fecharModais(); } catch (e) {}   // o painel de baús abre limpo depois
+    await wait(500);
+  }
+
+  function botaoDeBau() {
+    // "abre todos" (VIP) e "ABRIR 10" (abre um atrás do outro) rendem mais que o "abrir outro" (1 por vez)
+    var ordem = ['openAllVip', 'openAuto', 'openMany', 'openW10', 'chestVip'];
+    var i, el;
+    for (i = 0; i < ordem.length; i++) {
+      el = document.querySelector('#modalBox.m-cxg [data-act="' + ordem[i] + '"]');
+      if (el && !el.disabled && el.getAttribute('aria-disabled') !== 'true' && el.offsetParent !== null) return el;
+    }
+    return null;
+  }
+  /** quantos baús ainda restam do tipo aberto (o próprio jogo diz no rótulo "(N)") */
+  function bausRestantes() {
+    var muitos = document.querySelector('#modalBox.m-cxg [data-act="openMany"]');
+    if (muitos) {
+      var m = /\((\d+)\)/.exec(String(muitos.textContent || ''));
+      if (m) return Number(m[1]);
+      var n = parseInt(muitos.getAttribute('data-n'), 10);
+      if (isFinite(n) && n > 0) return n;
+    }
+    var todos = document.querySelector('#modalBox.m-cxg [data-act="openAllVip"] small');
+    if (todos && /^\d+$/.test(String(todos.textContent || '').trim())) return Number(todos.textContent.trim());
+    return null;
+  }
+  /** o painel mostra um tipo de baú por vez; este é o que está aberto agora */
+  function tipoAberto() {
+    var b = document.querySelector('#modalBox.m-cxg [data-act="openMany"], #modalBox.m-cxg [data-act="openAuto"]');
+    return (b && b.getAttribute('data-k')) || '';
+  }
+  /** botão de outro tipo de baú que ainda não foi tentado nesta passada */
+  function seletorNovo(visitados) {
+    var todos = document.querySelectorAll('#modalBox.m-cxg [data-act="trayOpen"][data-k]');
+    var i, k;
+    for (i = 0; i < todos.length; i++) {
+      k = todos[i].getAttribute('data-k');
+      if (k && !visitados[k]) return todos[i];
+    }
+    return null;
+  }
+  /** soma dos baús que o painel mostra agora + os dos outros tipos */
+  function bausNoTotal() {
+    var t = 0, achou = false;
+    var atual = bausRestantes();
+    if (atual !== null) { t += atual; achou = true; }
+    Array.prototype.forEach.call(document.querySelectorAll('#modalBox.m-cxg [data-act="trayOpen"][data-k]'), function (b) {
+      var n = parseInt(String(b.textContent || '').replace(/\D/g, ''), 10);
+      if (isFinite(n) && n > 0) { t += n; achou = true; }
+    });
+    return achou ? t : null;
+  }
+  var RARIDADES = ['SUPREMO', 'MÍTICO', 'LENDÁRIO', 'ÉPICO', 'RARO', 'INCOMUM', 'COMUM'];
+  /** lê os prêmios da leva que o jogo acabou de mostrar e soma no resultado */
+  function lerRecompensas(r) {
+    var botoes = document.querySelectorAll('#modalBox.m-cxg .cxc-out [data-act="item"], #modalBox.m-cxg .cxc-out [data-act="hero"]');
+    var n = 0;
+    Array.prototype.forEach.call(botoes, function (b) {
+      var t = String(b.textContent || '').replace(/\s+/g, ' ').trim();
+      var alto = t.toUpperCase(), rar = '?', i;
+      for (i = 0; i < RARIDADES.length; i++) if (alto.indexOf(RARIDADES[i]) >= 0) { rar = RARIDADES[i]; break; }
+      r.baus.raridades[rar] = (r.baus.raridades[rar] || 0) + 1;
+      if (b.dataset.act === 'hero') r.baus.herois += 1;
+      if (rar !== '?' && rar !== 'COMUM' && rar !== 'INCOMUM' && r.baus.nomes.length < 20) r.baus.nomes.push(t.slice(0, 50));
+      n += 1;
+    });
+    return n;
+  }
+  async function abrirBaus(r) {
+    var abre = document.querySelector('[data-act="hudChest"]') || document.querySelector('#tabs [data-act="tab"][data-tab="baus"]');
+    if (!abre) throw new Error('não achei o botão de baús nesta tela');
+    abre.click();
+    try {
+      await esperarQue(function () { return caixaVisivel('m-cxg') && document.querySelector('#modalBox.m-cxg #cxgBtns'); }, 60, 250, null);
+    } catch (e0) {}
+    if (!caixaVisivel('m-cxg')) {
+      // o jogo às vezes precisa de um segundo clique quando outro painel estava aberto
+      var deNovo = document.querySelector('[data-act="hudChest"]');
+      if (deNovo) { deNovo.click(); await wait(1200); }
+    }
+    await esperarQue(function () { return caixaVisivel('m-cxg') && document.querySelector('#modalBox.m-cxg #cxgBtns'); },
+      80, 250, 'o painel de baús não abriu');
+    // o painel monta vazio e só depois recebe a lista (é o servidor que manda os baús):
+    // espera até aparecer um botão de abrir, um seletor de tipo, ou o aviso de que não há nada
+    await esperarQue(function () {
+      if (botaoDeBau()) return true;
+      if (document.querySelector('#modalBox.m-cxg [data-act="trayOpen"][data-k]')) return true;
+      var c = document.querySelector('#modalBox.m-cxg');
+      if (c && /nenhum ba[úu]|sem ba[úu]/i.test(c.innerText || '')) return true;
+      return null;
+    }, 60, 400, null);
+    await wait(600);
+
+    var voltas = 0, semBotao = 0, antes = null, agora = null, visitados = {};
+    r.baus.restantes = bausNoTotal();
+    while (voltas++ < 80) {
+      var botao = botaoDeBau();
+      if (!botao) {
+        // este tipo acabou: passa para o próximo tipo que ainda não foi aberto
+        var seletor = seletorNovo(visitados);
+        if (seletor) {
+          visitados[seletor.getAttribute('data-k')] = true;
+          out('baús: trocando para o baú ' + seletor.getAttribute('data-k'));
+          seletor.click();
+          await wait(1300);
+          semBotao = 0;
+          continue;
+        }
+        // pode ser só o painel montando: insiste um pouco antes de dar por encerrado
+        if (semBotao++ < 6) { await wait(600); continue; }
+        break;
+      }
+      semBotao = 0;
+      if (tipoAberto()) visitados[tipoAberto()] = true;
+      antes = bausRestantes();
+      if (antes !== null) r.baus.restantes = antes;
+      var leva = botao.getAttribute('data-act');
+      limparToasts();
+      botao.click();
+      await esperarQue(function () { return document.querySelector('#modalBox.m-cxg .cxg.done'); }, 400, 250, null);
+      await wait(600);
+      r.baus.levas += 1;
+      r.baus.abertos += lerRecompensas(r);
+      var aviso = (toastsLidos() || []).join(' · ');
+      if (/j[áa] usou os|espere|limite/i.test(aviso)) {
+        r.baus.aviso = aviso.slice(0, 160);
+        var seletor2 = seletorNovo(visitados);   // esse tipo bateu no limite do dia: tenta outro
+        if (seletor2) {
+          visitados[seletor2.getAttribute('data-k')] = true;
+          out('baús: ' + aviso.slice(0, 70) + ' → trocando para o baú ' + seletor2.getAttribute('data-k'));
+          seletor2.click();
+          await wait(1300);
+          continue;
+        }
+        break;
+      }
+      agora = bausNoTotal();
+      if (agora !== null) r.baus.restantes = agora;
+      if (antes !== null && agora !== null && agora >= antes && leva !== 'openW10' && leva !== 'openAllVip') {
+        r.baus.parou = 'o jogo não descontou os baús (antes ' + antes + ', agora ' + agora + ')';
+        break;
+      }
+      if (agora === 0) break;
+    }
+    if (voltas > 80) r.baus.parou = r.baus.parou || 'parei em 80 levas para não travar a fila';
+    out('baús: ' + r.baus.abertos + ' aberto(s) em ' + r.baus.levas + ' leva(s)' +
+      (r.baus.restantes !== null ? ' · restam ' + r.baus.restantes : '') +
+      (r.baus.parou ? ' · ' + r.baus.parou : ''));
+  }
+
+  /**
+   * Cuida da conta na tela: pega o Correio, abre os baús e (se pedido) resgata cupons.
+   * opcoes: { cupons: [..], jaFeitos: {CODIGO:{r,msg,em}} }
+   */
+  async function cuidarDaConta(opcoes) {
+    var opt = opcoes || {};
+    var r = {
+      fonte: 'correio + baús',
+      fase: 'início',
+      erro: null,
+      correio: { cartas: 0, pendentes: 0, pegas: 0, resumo: [], aviso: '' },
+      baus: { abertos: 0, levas: 0, restantes: null, herois: 0, raridades: {}, nomes: [], aviso: '', parou: '' },
+      cupons: null,
+      cuponsEm: 0,
+      em: Date.now()
+    };
+    if (coletaDomAtiva) return { erro: 'coleta já em andamento', fase: 'início' };
+    coletaDomAtiva = true;
+    try {
+      r.fase = 'correio';
+      await coletarCorreio(r);
+      r.fase = 'baús';
+      await abrirBaus(r);
+      if (opt.cupons && opt.cupons.length) {
+        r.fase = 'cupons';
+        var c = await resgatarCupons(opt.cupons, opt.jaFeitos, false);
+        r.cupons = c.cupons;
+        r.cuponsEm = Date.now();
+        r.cuponsTentados = c.tentados;
+        r.cuponsNovos = c.novos;
+      }
+      r.fase = 'concluído';
+    } catch (e) {
+      r.erro = String((e && e.message) || e);
+    } finally {
+      coletaDomAtiva = false;
+      try { fecharModais(); } catch (e2) {}
+      r.em = Date.now();
+      r.resumo = (r.correio.pegas ? r.correio.pegas + ' carta(s)' : 'sem cartas') + ' · ' +
+        r.baus.abertos + ' baú(s)' + (r.baus.parou ? ' (' + r.baus.parou + ')' : '');
+      out('correio/baús: ' + (r.erro ? 'falhou — ' + r.erro : r.resumo));
+    }
+    return r;
+  }
+
   /* ---------- gancho para o launcher ---------- */
   window.__viAuditor = {
-    versao: 1,
+    /** cuida da conta na tela: pega o Correio, abre os baús e (se pedido) resgata cupons */
+    cuidarDaConta: cuidarDaConta,
+    coletarCorreio: coletarCorreio,
+    abrirBaus: abrirBaus,
+    versao: 2,
     /** estado(quantas) devolve as últimas linhas do log do auditor (padrão 10) */
     estado: function (quantas) {
       var n = Math.max(1, Math.min(60, parseInt(quantas, 10) || 10));
@@ -1074,7 +1425,7 @@
         passo: MAR.i,
         total: MAR.n,
         intervalo: MAR.gap,
-        logado: !!(window.__VI && window.__VI.ACCT && window.__VI.ACCT().user),
+        logado: !!sessaoDaAba(),
         log: saida.slice(0, n)
       };
     },
@@ -1145,33 +1496,36 @@
       return saida;
     },
     /**
-     * Rodada de cupons: tenta só os códigos que ainda não foram resgatados nesta conta.
-     * Serve para passar cupom novo nas contas antigas sem reauditar tudo.
-     * lista: texto (quebrado por espaço) ou array; vazio = usa os cupons do painel do auditor.
+     * Rodada de cupons pela tela do Correio: tenta só os códigos que ainda não foram
+     * resgatados nesta conta. Aceita lista (texto/array) ou { cupons, jaFeitos }.
      */
-    resgatarCuponsAgora: async function (lista) {
-      var V = window.__VI;
-      if (!V || !V.ACCT || !V.ACCT().user) return { erro: 'sem sessão nesta aba' };
-      var uid = V.ACCT().user.uid, usuario = V.ACCT().user;
-      var emailConta = usuario.email || '';
+    resgatarCuponsAgora: async function (entrada) {
+      var sessao = sessaoDaAba();
+      if (!sessao) return { erro: 'sem save nesta aba (conta não está logada aqui)' };
+      var lista = entrada, jaFeitos = {};
+      if (entrada && !Array.isArray(entrada) && typeof entrada === 'object') {
+        lista = entrada.cupons || entrada.lista || '';
+        jaFeitos = entrada.jaFeitos || {};
+      }
       var texto = Array.isArray(lista) ? lista.join(' ') : String(lista || cfg.codes || '');
-      var codes = texto.split(/\s+/).filter(Boolean);
+      var codes = texto.split(/[\s,;]+/).filter(Boolean);
       if (!codes.length) return { erro: 'nenhum cupom informado' };
 
-      var antes = cuponsDoRegistro(emailConta);
+      if (!Object.keys(jaFeitos).length) jaFeitos = cuponsDoRegistro('');
       var r;
       try {
-        r = await resgatarCupons(V, codes, antes);
+        r = await resgatarCupons(codes, jaFeitos, false);
       } catch (e) {
         return { erro: String((e && e.message) || e) };
       }
+      try { fecharModais(); } catch (e2) {}
 
-      var identidade = { email: emailConta, nick: usuario.name || usuario.nick || '', uid: uid };
+      var identidade = { email: '', nick: '', uid: sessao.uid };
       var bicho = { cupons: r.cupons, cuponsEm: Date.now(), atualizadoEm: Date.now() };
-      try { salvarRegistro(identidade, bicho); } catch (e) { P('salvar cupons: ' + (e && e.message)); }
+      try { salvarRegistro(identidade, bicho); } catch (e3) { P('salvar cupons: ' + (e3 && e3.message)); }
       out('cupons desta conta: ' + Object.keys(r.cupons).filter(function (k) { return r.cupons[k].r === 'ok'; }).length
         + ' resgatado(s) · ' + r.tentados + ' tentado(s) agora');
-      return Object.assign({ uid: uid, email: emailConta, nick: identidade.nick, tentadosAgora: r.tentados, cuponsNovos: r.novos }, bicho);
+      return Object.assign({ uid: sessao.uid, tentadosAgora: r.tentados, cuponsNovos: r.novos }, bicho);
     },
     abrirPainel: function () { painel(); }
   };

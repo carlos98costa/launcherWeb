@@ -35,11 +35,22 @@ class No {
   }
 }
 function casaSimples(no, sel) {
-  const tag = sel.replace(/\..*$/, '').replace(/^#.*$/, '');
-  const classes = (sel.match(/\.([\w-]+)/g) || []).map((c) => c.slice(1));
+  const atributos = [...String(sel).matchAll(/\[([\w-]+)(?:=(?:"([^"]*)"|([^\]]+)))?\]/g)];
+  const limpo = String(sel).replace(/\[[^\]]*\]/g, '');
+  const id = (limpo.match(/#([\w-]+)/) || [])[1];
+  const tag = limpo.replace(/\..*$/, '').replace(/^#.*$/, '').replace(/#.*$/, '');
+  const classes = (limpo.match(/\.([\w-]+)/g) || []).map((c) => c.slice(1));
   const okTag = !tag || no.tagName === tag.toUpperCase();
   const okClasses = classes.every((c) => (no.attrs.class || '').split(/\s+/).includes(c));
-  return okTag && okClasses;
+  const okId = !id || no.attrs.id === id;
+  const okAttrs = atributos.every((casou) => {
+    const chave = casou[1];
+    const alvo = casou[2] !== undefined ? casou[2] : casou[3];
+    const valor = no.attrs[chave];
+    if (alvo === undefined) return valor !== undefined && valor !== null;
+    return String(valor) === String(alvo);
+  });
+  return okTag && okClasses && okId && okAttrs;
 }
 /** aceita seletor descendente ("ul.agd-stats li"): a última parte casa o nó e as anteriores a ancestralidade */
 function casa(no, sel) {
@@ -57,7 +68,7 @@ const body = new No('body');
 const documento = {
   body,
   createElement: (t) => new No(t),
-  getElementById: () => null,
+  getElementById: (id) => body.querySelectorAll('#' + id)[0] || null,
   querySelector: (sel) => body.querySelector(sel),
   querySelectorAll: (sel) => body.querySelectorAll(sel),
 };
@@ -90,17 +101,22 @@ global.document = documento;
 global.PointerEvent = class { constructor(tipo, opcoes) { this.tipo = tipo; Object.assign(this, opcoes || {}); } };
 global.window = { __viForcarHost: true, __VI: null };
 global.location = { hostname: 'valoridle.com.br' };
-global.localStorage = { getItem: () => null, setItem: () => {} };
+global.localStorage = {
+  length: 1,
+  key: (i) => (i === 0 ? 'valor-idle-save-v1:UID_TESTE' : null),
+  getItem: () => null,
+  setItem: () => {},
+};
 global.navigator = {};
 global.console = console;
 
 // ---- extrai as funções do script -----------------------------------------
-const trecho = fonte.slice(fonte.indexOf('  var saida = [];'), fonte.indexOf('  /* ---------- criar conta ---------- */'));
+const trecho = fonte.slice(fonte.indexOf('  var CUPONS ='), fonte.indexOf('  /* ---------- gancho para o launcher ---------- */'));
 const ns = {};
 const RN = ['Comum', 'Incomum', 'Raro', 'Épico', 'Lendário', 'Mítico', 'Supremo'];
 const P = () => {};
-const carregar = new Function('document', 'PointerEvent', 'RN', 'P', trecho + '\n  return { extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat, resgatarCupons, classificarCupom, normalizarCupom, sessaoDaAba, auditarDoSave, lerSaves, potencialDoHeroi };');
-const { extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat, resgatarCupons, classificarCupom, normalizarCupom, sessaoDaAba, auditarDoSave, lerSaves, potencialDoHeroi } = carregar(documento, global.PointerEvent, RN, P);
+const carregar = new Function('document', 'PointerEvent', 'RN', 'P', trecho + '\n  return { extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat, resgatarCupons, classificarCupom, classificarResgate, normalizarCupom, sessaoDaAba, auditarDoSave, lerSaves, potencialDoHeroi, toastsLidos, limparToasts, caixaVisivel, cuidarDaConta, botaoDeBau, bausRestantes };');
+const { extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat, resgatarCupons, classificarCupom, classificarResgate, normalizarCupom, sessaoDaAba, auditarDoSave, lerSaves, potencialDoHeroi, toastsLidos, limparToasts, caixaVisivel, cuidarDaConta, botaoDeBau, bausRestantes } = carregar(documento, global.PointerEvent, RN, P);
 
 // ---- o "jogo" responde ao data-tip ---------------------------------------
 const SONDAS = [];
@@ -207,54 +223,79 @@ assert.strictEqual(lerAtributos(), null, 'detalhe sem a lista de atributos devol
 console.log('OK: 6 atributos do herói lidos do detalhe (valor total, bônus dos itens, principal)');
 
 // ---- cupons: registrar o que cada conta já resgatou ------------------------
-// O jogo normaliza (postCodeNorm) e recusa devolvendo erro na chamada 'mk code'.
+// O jogo normaliza (postCodeNorm: maiúsculas, só letras/números, 4 a 24) e responde
+// por aviso na tela (#toasts): "Código aceito! O prêmio chegou no seu Correio." ou
+// uma das recusas ("Você já usou esse código.", "Esse código já venceu.", …).
+assert.strictEqual(normalizarCupom('beta 3-k'), 'BETA3K');
+assert.strictEqual(normalizarCupom('BEMVINDOVLAD'), 'BEMVINDOVLAD');
+assert.strictEqual(normalizarCupom('abc'), '', 'curto demais é inválido');
+assert.strictEqual(normalizarCupom(''), '');
+assert.strictEqual(classificarResgate('Código aceito! O prêmio chegou no seu Correio.'), 'ok');
+assert.strictEqual(classificarResgate('Você já usou esse código.'), 'ja-usado');
+assert.strictEqual(classificarResgate('Esse código já foi usado por todo mundo que podia.'), 'esgotado');
+assert.strictEqual(classificarResgate('Esse código já venceu.'), 'expirado');
+assert.strictEqual(classificarResgate('Código inválido.'), 'invalido');
+assert.strictEqual(classificarResgate('Muitos códigos errados. Espere 1 hora para tentar de novo.'), 'bloqueado');
+assert.strictEqual(classificarResgate(''), 'sem-resposta', 'sem aviso do jogo não é erro nem sucesso');
+assert.strictEqual(classificarResgate('Deu ruim no servidor'), 'erro');
+
 (async () => {
-  assert.strictEqual(normalizarCupom('beta 3-k'), 'BETA3K');
-  assert.strictEqual(normalizarCupom('BEMVINDOVLAD'), 'BEMVINDOVLAD');
-  assert.strictEqual(normalizarCupom('abc'), '', 'curto demais é inválido');
-  assert.strictEqual(normalizarCupom(''), '');
-  assert.strictEqual(classificarCupom('Esse cupom já foi usado.'), 'ja-usado');
-  assert.strictEqual(classificarCupom('Código inválido.'), 'invalido');
-  assert.strictEqual(classificarCupom('Esta promoção foi encerrada'), 'encerrado');
-  assert.strictEqual(classificarCupom('cupom expirado nesse beta'), 'expirado');
-  assert.strictEqual(classificarCupom('Deu ruim no servidor'), 'erro');
-
-  const tentativas = [];
-  const Vc = {
-    mkCall: async (op, args) => {
-      tentativas.push(args.code);
-      if (args.code === 'BETA2ON') return { ok: 1 };
-      if (args.code === 'VALOR') throw new Error('Esse cupom já foi usado.');
-      if (args.code === 'BETA3K') throw new Error('Código inválido.');
-      throw new Error('Esta promoção foi encerrada');
-    },
+  // ---- o Correio de mentira: o campo de código e o aviso que o jogo daria -----
+  const RESP = {
+    BEMVINDOVLAD: 'Código aceito! O prêmio chegou no seu Correio.',
+    VALOR: 'Você já usou esse código.',
+    BETA3K: 'Código inválido.',
+    LIMITE: 'Esse código já foi usado por todo mundo que podia.',
   };
+  const digitados = [];
+  const toasts = documento.createElement('div');
+  toasts.setAttribute('id', 'toasts');
+  documento.body.appendChild(toasts);
+  const caixa = documento.createElement('div');
+  caixa.setAttribute('id', 'modalBox');
+  caixa.setAttribute('class', 'modal-box m-post');
+  const campo = documento.createElement('input');
+  campo.setAttribute('id', 'postCodeIn');
+  const envia = documento.createElement('button');
+  envia.setAttribute('data-act', 'postCode');
+  envia.click = () => {
+    digitados.push(campo.value);
+    const aviso = documento.createElement('div');
+    aviso.setAttribute('class', 'toast');
+    aviso.textContent = RESP[campo.value] || 'Código inválido.';
+    toasts.appendChild(aviso);
+  };
+  caixa.appendChild(campo);
+  caixa.appendChild(envia);
+  documento.body.appendChild(caixa);
+  // o correio já está aberto nesta tela de mentira
+  assert.ok(caixaVisivel('m-post'), 'a caixa do correio aparece como visível');
+  assert.deepStrictEqual(toastsLidos().length, 0, 'nenhum aviso ainda');
 
-  // segunda rodada numa conta antiga: o que já foi resgatado nem é tentado de novo
-  const mapa = await resgatarCupons(Vc, ['beta-2on', 'VALOR', 'xyz', 'BETA3K'], {
+  const mapa = await resgatarCupons(['beta-2on', 'VALOR', 'BETA3K', 'LIMITE', 'xyz'], {
     VALOR2MIL: { r: 'ok', em: 1 },
     BETA2ON: { r: 'ok', em: 1 },
   });
-  assert.strictEqual(mapa.tentados, 2, 'só os que faltam são tentados');
-  assert.deepStrictEqual(tentativas, ['VALOR', 'BETA3K'], 'cupom já resgatado não gasta requisição');
-  assert.strictEqual(mapa.cupons.BETA2ON.r, 'ok', 'o resultado antigo continua no mapa');
+  assert.deepStrictEqual(digitados, ['VALOR', 'BETA3K', 'LIMITE'], 'cupom já resgatado não é digitado de novo');
+  assert.strictEqual(mapa.tentados, 3);
   assert.strictEqual(mapa.cupons.VALOR.r, 'ja-usado');
-  assert.ok(/já foi usado/.test(mapa.cupons.VALOR.msg), 'guarda o motivo que o jogo deu');
+  assert.ok(/já usou/.test(mapa.cupons.VALOR.msg), 'guarda o aviso que o jogo deu');
   assert.strictEqual(mapa.cupons.BETA3K.r, 'invalido');
-  assert.strictEqual(mapa.novos, 0, 'nenhum cupom novo aceito nesta rodada');
+  assert.strictEqual(mapa.cupons.LIMITE.r, 'esgotado');
+  assert.strictEqual(mapa.cupons.BETA2ON.r, 'ok', 'o resultado antigo continua no mapa');
   assert.ok(!mapa.cupons.XYZ, 'código curto demais não entra no mapa');
+  assert.strictEqual(mapa.novos, 0, 'nenhum cupom novo aceito nesta rodada');
+  assert.strictEqual(limparToasts(), undefined);
+  assert.strictEqual(toastsLidos().length, 0, 'os avisos antigos são limpos entre um código e outro');
 
   // rodada com cupom novo: registra ok e conta os novos
-  const tentativas2 = [];
-  const Vc2 = { mkCall: async (op, args) => { tentativas2.push(args.code); if (args.code === 'BEMVINDOVLAD') return {}; throw new Error('Esse cupom já foi usado.'); } };
-  const mapa2 = await resgatarCupons(Vc2, ['BEMVINDOVLAD', 'VALOR'], {});
-  assert.deepStrictEqual(tentativas2, ['BEMVINDOVLAD', 'VALOR']);
+  const mapa2 = await resgatarCupons(['BEMVINDOVLAD'], {});
   assert.strictEqual(mapa2.cupons.BEMVINDOVLAD.r, 'ok');
-  assert.strictEqual(mapa2.cupons.VALOR.r, 'ja-usado');
   assert.strictEqual(mapa2.novos, 1);
-  console.log('cupons por conta:', JSON.stringify(mapa2.cupons));
-  console.log('OK: cupons classificados (ok/já usado/inválido/encerrado), curtos ignorados e os já resgatados pulados');
+  console.log('cupons por conta:', JSON.stringify(mapa.cupons));
+  console.log('OK: cupons resgatados pela tela do Correio (aviso do jogo classificado), curtos ignorados e os já resgatados pulados');
 })();
+
 
 // ---- leitura direta do save do jogo (sem API em window) --------------------
 // localStorage['valor-idle-save-v1:<uid>'] com heroes[].b (6 atributos base)
