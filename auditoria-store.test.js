@@ -82,5 +82,32 @@ assert.strictEqual(mesclarRegistro(antigo, novo).herois.length, 1);
 assert.strictEqual(mesclarRegistro(antigo, novo).nick, 'Z');
 assert.strictEqual(mesclarRegistro({}, {}).email, undefined);
 
+// 11) leitura pior de um herói não apaga os atributos já lidos
+const comAtributos = {
+  email: 'y@y',
+  atualizadoEm: 100,
+  herois: [
+    { id: 7, nome: 'Brax', r: 6, poder: '2,1K', poderNumero: 2100, potencial: 96, potencialFaixa: 'Perfeito', atributos: { atk: { valor: 412, itens: 7, principal: true }, def: { valor: 320, itens: 18 } } },
+    { id: 8, nome: 'Elyon', r: 5, potencial: 70 },
+  ],
+};
+const leituraPior = {
+  email: 'y@y',
+  atualizadoEm: 200,
+  herois: [
+    { id: 7, nome: 'Brax', r: 6, atributos: null, erro: 'detalhe do herói não abriu' },
+    { id: 9, nome: 'Zephyr', r: 6, atributos: { atk: { valor: 500 } } },
+  ],
+};
+const juntos = mesclarRegistro(comAtributos, leituraPior);
+assert.strictEqual(juntos.herois.length, 2, 'a lista nova manda');
+assert.strictEqual(juntos.herois[0].atributos.atk.valor, 412, 'atributo sobrevive quando a nova leitura não trouxe');
+assert.strictEqual(juntos.herois[0].potencial, 96, 'potencial sobrevive igual');
+assert.strictEqual(juntos.herois[0].erro, 'detalhe do herói não abriu', 'o erro da leitura nova é mantido');
+assert.strictEqual(juntos.herois[1].nome, 'Zephyr');
+assert.strictEqual(juntos.herois[1].atributos.atk.valor, 500);
+const semPerder = mesclarRegistro(leituraPior, comAtributos);
+assert.strictEqual(semPerder.herois[0].atributos.atk.valor, 412, 'a versão mais nova (com atributos) vence');
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('OK: store da auditoria — import idempotente, dedupe por uid/e-mail, heróis preservados, versão mais nova vence, remoção e recuperação de arquivo corrompido');

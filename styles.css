@@ -1443,10 +1443,57 @@ body[data-view="audit"] #grid {
   font-size: 10.5px;
 }
 
+.audit-atributos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+  flex: 1 0 100%; /* os 6 atributos sempre em linha própria, sem espremer o resto */
+}
+
+.audit-atributo {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid #1e1e1e;
+  border-radius: 5px;
+  background: #0d0d0d;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.audit-atributo i {
+  color: #6d6d6d;
+  font-style: normal;
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+}
+
+.audit-atributo b {
+  color: #d8d8d8;
+  font-weight: 650;
+}
+
+.audit-atributo small {
+  color: #59d98c;
+  font-size: 9.5px;
+}
+
+.audit-atributo.is-principal {
+  border-color: rgba(230, 184, 0, 0.45);
+  background: rgba(230, 184, 0, 0.08);
+}
+
+.audit-atributo.is-principal i,
+.audit-atributo.is-principal b {
+  color: #ffd84f;
+}
+
 .audit-hero-itens {
   color: #9f9f9f;
   font-size: 10.5px;
-  max-width: 260px;
+  max-width: 340px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1517,6 +1564,7 @@ body[data-view="audit"] #grid {
 
 .audit-hero {
   display: flex;
+  flex-wrap: wrap; /* a linha dos 6 atributos cai para baixo sem espremer o resto */
   align-items: center;
   gap: 10px;
   padding: 4px 8px;

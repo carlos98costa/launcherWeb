@@ -42,14 +42,46 @@ function temHerois(registro) {
   return Array.isArray(registro && registro.herois) && registro.herois.length > 0;
 }
 
+/** campos de um herói que uma leitura pior não pode apagar (ex.: detalhe não abriu) */
+const CAMPOS_DO_HEROI = ['atributos', 'potencial', 'potencialFaixa', 'poderNumero', 'poder', 'raridade', 'nivel'];
+
+/**
+ * Funde duas listas de heróis pelo id: a lista nova manda na ordem e na existência,
+ * mas um campo que a leitura nova não trouxe é aproveitado da antiga.
+ */
+function mesclarHerois(novos, antigos) {
+  if (!Array.isArray(novos) || !novos.length) return antigos;
+  if (!Array.isArray(antigos) || !antigos.length) return novos;
+
+  const porId = new Map();
+  for (const heroi of antigos) if (heroi && heroi.id != null) porId.set(String(heroi.id), heroi);
+
+  return novos.map((heroi) => {
+    const velho = heroi && heroi.id != null ? porId.get(String(heroi.id)) : null;
+    if (!velho) return heroi;
+    const juntos = { ...heroi };
+    for (const campo of CAMPOS_DO_HEROI) {
+      const temNovo = juntos[campo] !== undefined && juntos[campo] !== null && juntos[campo] !== '';
+      const temVelho = velho[campo] !== undefined && velho[campo] !== null && velho[campo] !== '';
+      if (!temNovo && temVelho) juntos[campo] = velho[campo];
+    }
+    return juntos;
+  });
+}
+
 /** junta dois registros da mesma conta: o mais novo vence, sem perder dado do antigo */
 function mesclarRegistro(antigo, novo) {
   const base = carimbo(novo) >= carimbo(antigo) ? { ...antigo, ...novo } : { ...novo, ...antigo };
 
-  // Lista de heróis: fica a que tem heróis; se as duas têm, fica a da versão mais nova.
+  // Lista de heróis: fica a que tem heróis; se as duas têm, fica a da versão mais nova,
+  // aproveitando por herói os campos que a leitura nova não trouxe (atributos, potencial…).
   if (!temHerois(base)) {
     const alternativa = temHerois(novo) ? novo.herois : temHerois(antigo) ? antigo.herois : null;
     if (alternativa) base.herois = alternativa;
+  } else {
+    // a lista que perdeu o carimbo ainda serve de reserva para os campos que faltaram
+    const outra = antigo.herois === base.herois ? novo.herois : antigo.herois;
+    base.herois = mesclarHerois(base.herois, outra);
   }
 
   // uid e e-mail que existirem em qualquer das versões sobrevivem

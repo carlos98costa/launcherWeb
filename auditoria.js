@@ -339,6 +339,39 @@
     return h('div', { class: 'audit-counts' }, h('b', { text: fmtNum(contagem.total) }), h('small', { text: detalhe }));
   }
 
+  const ATRIBUTOS_6 = [
+    ['atk', 'ATQ', 'Ataque'],
+    ['as', 'V.ATQ', 'Vel. Ataque'],
+    ['crit', 'CRIT', 'Crítico'],
+    ['def', 'DEF', 'Defesa'],
+    ['ms', 'MOV', 'Movimento'],
+    ['sup', 'SUP', 'Suporte'],
+  ];
+
+  /** os 6 atributos que o jogo mostra no detalhe do herói */
+  function chipsAtributos(atributos) {
+    if (!atributos) return null;
+    const pecas = [];
+    for (const [chave, curto, rotulo] of ATRIBUTOS_6) {
+      const dado = atributos[chave];
+      if (!dado) continue;
+      const titulo =
+        (dado.rotulo || rotulo) +
+        (dado.principal ? ' · atributo principal da função' : '') +
+        (dado.itens ? ' · itens: +' + fmtNum(dado.itens) : '');
+      pecas.push(
+        h(
+          'span',
+          { class: 'audit-atributo' + (dado.principal ? ' is-principal' : ''), title: titulo },
+          h('i', { text: curto }),
+          h('b', { text: dado.valor == null ? '—' : fmtNum(dado.valor) }),
+          dado.itens ? h('small', { text: '+' + fmtNum(dado.itens) }) : null,
+        ),
+      );
+    }
+    return pecas.length ? h('div', { class: 'audit-atributos' }, ...pecas) : null;
+  }
+
   function linhaHeroi(heroi, registro) {
     const equipados = registro && registro.itensPorHeroi ? registro.itensPorHeroi.get(heroi.nome) : null;
     const r = Number(heroi.r) || 0;
@@ -363,6 +396,7 @@
       equipados && equipados.length
         ? h('span', { class: 'audit-hero-itens', title: 'Itens míticos/supremos equipados', text: equipados.map((item) => item.nome).join(', ') })
         : null,
+      chipsAtributos(heroi.atributos),
       heroi.erro ? h('span', { class: 'audit-hero-erro', text: heroi.erro }) : null,
     );
   }

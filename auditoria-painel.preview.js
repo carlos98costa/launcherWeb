@@ -64,11 +64,19 @@ app.whenReady().then(async () => {
   ipcMain.handle('session:clearAll', () => true);
 
   const janela = new BrowserWindow({
-    show: false,
+    // janela oculta não compõe quadros novos (a foto saía sem os cartões/tabela);
+    // com opacidade 0 ela é pintada de verdade e continua invisível para o usuário
+    show: true,
+    opacity: 0,
     width: 1440,
     height: 900,
     backgroundColor: '#050505',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, webviewTag: true, sandbox: false },
+  });
+
+  const errosDoRenderer = [];
+  janela.webContents.on('console-message', (_evento, nivel, mensagem) => {
+    if (nivel === 3 || /erro|error|Uncaught/i.test(String(mensagem))) errosDoRenderer.push(String(mensagem));
   });
 
   await janela.loadFile(path.join(__dirname, 'index.html'));
@@ -85,9 +93,56 @@ app.whenReady().then(async () => {
   );
   await janela.webContents.executeJavaScript('new Promise(r => setTimeout(r, 900))', true); // deixa o status da maratona responder
 
-  const imagem = await janela.webContents.capturePage();
-  fs.writeFileSync(destino, imagem.toPNG());
-  console.log('PNG salvo em', destino);
+  // espera a tabela realmente aparecer antes de fotografar (o carregamento é assíncrono)
+  for (let tentativa = 0; tentativa < 20; tentativa++) {
+    const prontas = await janela.webContents.executeJavaScript(
+      "document.querySelectorAll('#auditRows tr.audit-row').length",
+      true,
+    );
+    if (prontas > 0) break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  const diagnostico = await janela.webContents.executeJavaScript(
+    `JSON.stringify((() => {
+      const caixa = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); const c = getComputedStyle(el); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height), c.display, c.visibility, el.hidden]; };
+      return {
+        linhas: document.querySelectorAll('#auditRows tr.audit-row').length,
+        view: document.body.dataset.view,
+        auditView: caixa('#auditView'),
+        stats: caixa('#auditStats'),
+        tabela: caixa('#auditTable'),
+        primeiraLinha: caixa('#auditRows tr.audit-row'),
+        chipAtributo: caixa('.audit-stat'),
+        statsHeroi: caixa('.audit-stats'),
+      };
+    })())`,
+    true,
+  );
+  console.log('diagnóstico da prévia:', diagnostico);
+  if (errosDoRenderer.length) console.log('console do renderer:', errosDoRenderer.slice(0, 5).join(' || '));
+
+  // a janela é oculta: sem alguns quadros pintados o capturePage sai em branco
+  await janela.webContents.executeJavaScript(
+    'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 600))))',
+    true,
+  );
+
+  // capturePage() numa janela oculta às vezes devolve um quadro em branco;
+  // o Page.captureScreenshot do CDP força um quadro novo e sai sempre certo
+  let png = null;
+  try {
+    janela.webContents.debugger.attach('1.3');
+    await janela.webContents.debugger.sendCommand('Page.enable');
+    const { data } = await janela.webContents.debugger.sendCommand('Page.captureScreenshot', { format: 'png' });
+    png = Buffer.from(data, 'base64');
+    janela.webContents.debugger.detach();
+  } catch (err) {
+    console.warn('CDP falhou, usando capturePage:', err && err.message);
+    png = (await janela.webContents.capturePage()).toPNG();
+  }
+  fs.writeFileSync(destino, png);
+  console.log('PNG salvo em', destino, '(' + Math.round(png.length / 1024) + ' KB)');
 
   servidor.close();
   fs.rmSync(usuarioData, { recursive: true, force: true });

@@ -245,6 +245,55 @@
     if (m[2] && i < 0) return null;
     return { valor: Math.round(base * Math.pow(1000, i)), exato: !m[2] };
   }
+  /* ---------- os 6 atributos do herói ----------
+     O detalhe do herói (já aberto na aba) monta, dentro de <ul class="agd-stats">,
+     um <li data-tip="atk|def|as|ms|crit|sup"> por atributo:
+       <li class="main" data-tip="atk"><b>49<small>+7</small></b></li>
+     O valor total fica no <b> (antes do <small>) e o que vem dos itens no <small>. */
+  var ATRIBUTOS_6 = [
+    ['atk', 'Ataque'],
+    ['as', 'Vel. Ataque'],
+    ['crit', 'Crítico'],
+    ['def', 'Defesa'],
+    ['ms', 'Movimento'],
+    ['sup', 'Suporte']
+  ];
+
+  function numeroDeStat(texto) {
+    var s = String(texto == null ? '' : texto).replace(/[\s\u00a0]/g, '');
+    if (!s) return null;
+    var mult = 1;
+    if (/[Kk]$/.test(s)) { mult = 1e3; s = s.slice(0, -1); }
+    else if (/[Mm]$/.test(s)) { mult = 1e6; s = s.slice(0, -1); }
+    if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.');   // 1.234,5 (pt-BR)
+    else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');      // 1.234 (milhar)
+    var v = Number(s.replace(/[^0-9.\-]/g, ''));
+    return isFinite(v) ? Math.round(v * mult * 100) / 100 : null;
+  }
+
+  function lerAtributos() {
+    var lis = document.querySelectorAll('ul.agd-stats li'), i, j;
+    var out = {}, conta = 0;
+    for (i = 0; i < lis.length; i++) {
+      var li = lis[i];
+      var chave = (li.dataset && li.dataset.tip) || (li.getAttribute && li.getAttribute('data-tip')) || '';
+      var rotulo = null;
+      for (j = 0; j < ATRIBUTOS_6.length; j++) if (ATRIBUTOS_6[j][0] === chave) rotulo = ATRIBUTOS_6[j][1];
+      if (!rotulo) continue;
+      var total = li.querySelector('b');
+      var bonus = li.querySelector('small');
+      var bruto = total && total.childNodes && total.childNodes[0] ? total.childNodes[0].nodeValue : (total ? total.textContent : null);
+      out[chave] = {
+        rotulo: rotulo,
+        valor: numeroDeStat(bruto),
+        itens: bonus ? numeroDeStat(bonus.textContent) : null,
+        principal: !!(li.classList && li.classList.contains('main'))
+      };
+      conta += 1;
+    }
+    return conta ? out : null;
+  }
+
   async function coletarHerois(V, mitPerfil, supPerfil) {
     var S = V.S && V.S();
     var todos = (S && S.heroes ? S.heroes : []).filter(function (h) { return (h.r | 0) >= 5; });
@@ -277,8 +326,9 @@
         lista.push({
           id: id, r: r, raridade: RN[r], nivel: lv,
           nome: nomeCard || '', poder: poderCard || null,
-          poderNumero: pc ? pc.valor : null, poderAproximado: pc ? !pc.exato : null,
-          potencial: potCard ? Number(potCard) : null, fonte: 'card',
+          poderNumero: pc ? pc.valor : null,
+          poderAproximado: pc ? !pc.exato : null,
+          potencial: potCard ? Number(potCard) : null, atributos: null, fonte: 'card',
           erro: 'detalhe do herói não abriu'
         });
         continue;
@@ -299,6 +349,7 @@
         poderAproximado: poder ? !poder.exato : null,
         potencial: pot ? Number(pot.textContent.trim()) : null,
         potencialFaixa: faixa ? faixa.textContent.trim() : '',
+        atributos: lerAtributos(),
         fonte: 'detalhe do herói'
       });
       await wait(350);

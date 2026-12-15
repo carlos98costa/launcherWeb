@@ -15,6 +15,12 @@ class No {
   dispatchEvent() { return true; }
   get textContent() { return this._texto + this.children.map((c) => c.textContent).join(''); }
   set textContent(v) { this._texto = String(v); this.children = []; }
+  // o primeiro filho é o nó de texto (é dele que sai o valor do atributo, antes do <small>)
+  get childNodes() { return (this._texto ? [{ nodeValue: this._texto }] : []).concat(this.children); }
+  get classList() {
+    const cs = (this.attrs.class || '').split(/\s+/).filter(Boolean);
+    return { contains: (c) => cs.includes(c) };
+  }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   querySelectorAll(sel) {
     const achados = [];
@@ -28,14 +34,24 @@ class No {
     return achados;
   }
 }
-function casa(no, sel) {
-  const partes = sel.trim().split(/\s+/);
-  const ultima = partes[partes.length - 1];
-  const tag = ultima.replace(/\..*$/, '').replace(/^#.*$/, '');
-  const classes = (ultima.match(/\.([\w-]+)/g) || []).map((c) => c.slice(1));
+function casaSimples(no, sel) {
+  const tag = sel.replace(/\..*$/, '').replace(/^#.*$/, '');
+  const classes = (sel.match(/\.([\w-]+)/g) || []).map((c) => c.slice(1));
   const okTag = !tag || no.tagName === tag.toUpperCase();
   const okClasses = classes.every((c) => (no.attrs.class || '').split(/\s+/).includes(c));
   return okTag && okClasses;
+}
+/** aceita seletor descendente ("ul.agd-stats li"): a última parte casa o nó e as anteriores a ancestralidade */
+function casa(no, sel) {
+  const partes = sel.trim().split(/\s+/);
+  if (!casaSimples(no, partes[partes.length - 1])) return false;
+  let pai = no.parent;
+  for (let i = partes.length - 2; i >= 0; i--) {
+    while (pai && !casaSimples(pai, partes[i])) pai = pai.parent;
+    if (!pai) return false;
+    pai = pai.parent;
+  }
+  return true;
 }
 const body = new No('body');
 const documento = {
@@ -78,12 +94,12 @@ global.navigator = {};
 global.console = console;
 
 // ---- extrai as funções do script -----------------------------------------
-const trecho = fonte.slice(fonte.indexOf('  function extrairFichaItem('), fonte.indexOf('  /* ---------- pipeline ---------- */'));
+const trecho = fonte.slice(fonte.indexOf('  var SUFIXOS = ['), fonte.indexOf('  /* ---------- pipeline ---------- */'));
 const ns = {};
 const RN = ['Comum', 'Incomum', 'Raro', 'Épico', 'Lendário', 'Mítico', 'Supremo'];
 const P = () => {};
-const carregar = new Function('document', 'PointerEvent', 'RN', 'P', trecho + '\n  return { extrairFichaItem, fichaItem, coletarItens };');
-const { extrairFichaItem, fichaItem, coletarItens } = carregar(documento, global.PointerEvent, RN, P);
+const carregar = new Function('document', 'PointerEvent', 'RN', 'P', trecho + '\n  return { extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat };');
+const { extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat } = carregar(documento, global.PointerEvent, RN, P);
 
 // ---- o "jogo" responde ao data-tip ---------------------------------------
 const SONDAS = [];
@@ -135,3 +151,56 @@ assert.strictEqual(supremo.st.atk, 412);
 assert.ok(supremo.linhas.length >= 3);
 console.log('itens lidos:', JSON.stringify(itens.lista.map((i) => [i.id, i.nome, i.raridade, i.refino, i.linhas.length])));
 console.log('OK: ficha do item lida do tooltip do jogo, míticos/supremos filtrados, atributos preservados');
+
+// ---- os 6 atributos do herói (marcação do jogo: heroStatRows) --------------
+// <ul class="agd-stats"> com um <li data-tip="atk|def|as|ms|crit|sup"> por atributo:
+//   <li class="main" data-tip="atk" data-tipx="Base 42 + 7 dos itens · atributo principal da função">
+//     <img><span>Ataque</span><span class="sb"><i class="b1"></i></span><b>49<small>+7</small></b></li>
+const detalhe = body.appendChild(new No('div'));
+detalhe.setAttribute('class', 'agd-info');
+const ulStats = detalhe.appendChild(new No('ul'));
+ulStats.setAttribute('class', 'agd-stats hm3-stats');
+const STATS_DO_JOGO = [
+  ['atk', 'Ataque', '49', '+7', true],
+  ['def', 'Defesa', '320', '+18', false],
+  ['as', 'Vel. Ataque', '118', null, false],
+  ['ms', 'Movimento', '74', null, false],
+  ['crit', 'Crítico', '96.5', '+9.4', false],
+  ['sup', 'Suporte', '1.234', '+4', false],
+];
+for (const [chave, rotulo, valor, bonus, principal] of STATS_DO_JOGO) {
+  const li = ulStats.appendChild(new No('li'));
+  li.setAttribute('class', principal ? 'main' : '');
+  li.setAttribute('data-tip', chave);
+  li.setAttribute('data-tipx', 'Base 42' + (bonus ? ' + ' + bonus + ' dos itens' : '') + (principal ? ' · atributo principal da função' : ''));
+  li.appendChild(new No('img')).setAttribute('src', 'icone.png');
+  li.appendChild(new No('span')).textContent = rotulo;
+  li.appendChild(new No('span')).setAttribute('class', 'sb');
+  const bb = li.appendChild(new No('b'));
+  bb.textContent = valor;                                  // nó de texto = valor total
+  if (bonus) bb.appendChild(new No('small')).textContent = bonus;  // bônus dos itens
+}
+const attrs = lerAtributos();
+assert.deepStrictEqual(Object.keys(attrs), ['atk', 'def', 'as', 'ms', 'crit', 'sup'], 'os 6 atributos, na ordem do jogo');
+assert.strictEqual(attrs.atk.rotulo, 'Ataque');
+assert.strictEqual(attrs.atk.valor, 49);
+assert.strictEqual(attrs.atk.itens, 7);
+assert.strictEqual(attrs.atk.principal, true, 'atributo principal da função vem marcado');
+assert.strictEqual(attrs.def.valor, 320);
+assert.strictEqual(attrs.def.itens, 18);
+assert.strictEqual(attrs.def.principal, false);
+assert.strictEqual(attrs.as.valor, 118, 'sem bônus, o valor sai do <b>');
+assert.strictEqual(attrs.as.itens, null);
+assert.strictEqual(attrs.crit.valor, 96.5, 'decimal com ponto continua decimal');
+assert.strictEqual(attrs.crit.itens, 9.4);
+assert.strictEqual(attrs.sup.valor, 1234, '"1.234" é milhar, não 1,234');
+assert.strictEqual(attrs.sup.itens, 4);
+assert.strictEqual(numeroDeStat('1.234,5'), 1234.5);
+assert.strictEqual(numeroDeStat('12K'), 12000);
+assert.strictEqual(numeroDeStat('2,1M'), 2100000);
+assert.strictEqual(numeroDeStat(''), null);
+assert.strictEqual(numeroDeStat(null), null);
+console.log('atributos do herói:', JSON.stringify(attrs));
+ulStats.remove();
+assert.strictEqual(lerAtributos(), null, 'detalhe sem a lista de atributos devolve null (não inventa zero)');
+console.log('OK: 6 atributos do herói lidos do detalhe (valor total, bônus dos itens, principal)');

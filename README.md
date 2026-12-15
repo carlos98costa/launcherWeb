@@ -75,6 +75,10 @@ itens/heróis. Expandir a conta mostra:
 
 - **heróis** supremos/míticos com nome, raridade, Poder, Potencial (barra + faixa) e os itens
   que cada um está usando;
+- os **6 atributos** de cada herói — Ataque, Vel. Ataque, Crítico, Defesa, Movimento e Suporte —
+  com o valor total, o quanto vem dos itens (`+7`) e o **atributo principal da função** em
+  destaque (é o que o jogo marca com a estrela no detalhe do herói); a leitura sai da mesma
+  lista que o jogo monta (`ul.agd-stats li[data-tip]`), não de conta própria;
 - **itens** supremos e míticos com nome, refino, slot, os atributos que o jogo calcula
   (`+412 Ataque`, `Conjunto …`) e em qual herói está equipado.
 

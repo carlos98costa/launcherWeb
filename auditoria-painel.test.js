@@ -359,6 +359,17 @@ async function principal() {
   checar('itens separados por raridade', titulosItens.some((t) => /Itens supremos \(1\)/.test(t)) && titulosItens.some((t) => /Itens míticos \(1\)/.test(t)), titulosItens.join(' | '));
   const itensDoHeroi = await rodar("[...document.querySelectorAll('#auditRows .audit-hero-itens')].map(i => i.textContent)");
   checar('herói lista os itens que está usando', itensDoHeroi.some((t) => t.includes('Espada e Escudo +7')), itensDoHeroi.join(','));
+
+  const chips = await rodar("JSON.stringify([...document.querySelectorAll('#auditRows .audit-atributos .audit-atributo')].map(s => [s.querySelector('i').textContent, s.querySelector('b').textContent, (s.querySelector('small')||{}).textContent || '', s.classList.contains('is-principal')]))");
+  const lidos = JSON.parse(chips);
+  checar('os 6 atributos do herói aparecem na ficha', lidos.length === 6, chips);
+  checar('atributos com o valor de cada um', JSON.stringify(lidos.map((l) => l[0])) === JSON.stringify(['ATQ', 'V.ATQ', 'CRIT', 'DEF', 'MOV', 'SUP']), chips);
+  const atq = lidos.find((l) => l[0] === 'ATQ');
+  checar('valor do atributo e bônus dos itens', atq && atq[1] === '412' && atq[2] === '+7' && atq[3] === true, JSON.stringify(atq));
+  const sup = lidos.find((l) => l[0] === 'SUP');
+  checar('atributo sem principal não fica destacado', sup && sup[3] === false && sup[1] === '210', JSON.stringify(sup));
+  const semAtributos = await rodar("document.querySelectorAll('#auditRows .audit-atributos').length");
+  checar('só o herói com atributos lidos mostra a linha', semAtributos === 1, 'linhas de atributos=' + semAtributos);
   const rodape = await rodar("(document.querySelector('#auditRows .audit-itens-rodape') || {}).textContent || ''");
   checar('rodapé diz o tamanho do inventário', /24/.test(rodape), rodape);
 
