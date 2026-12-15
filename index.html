@@ -38,6 +38,13 @@
       SampleTools
     </button>
 
+    <button id="btnAudit" class="btn-audit" type="button" title="Painel de auditoria (Valor Idle)" aria-pressed="false">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M4 20V11M10 20V4M16 20v-6M22 20H2"/>
+      </svg>
+      Auditoria
+    </button>
+
     <button id="btnAddTab" class="btn-icon btn-add-tab" type="button" title="Abrir nova aba">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <path d="M12 5v14M5 12h14"/>
@@ -75,6 +82,64 @@
   </header>
 
   <main id="grid" class="grid" data-layout="equal" aria-label="Contas do launcher"></main>
+
+  <section id="auditView" class="audit-view" hidden aria-label="Painel de auditoria do Valor Idle">
+    <header class="audit-head">
+      <div class="audit-title">
+        <h2>Auditoria · Valor Idle</h2>
+        <p id="auditSubtitle">Nenhum dado carregado</p>
+      </div>
+      <div class="audit-tools">
+        <button id="btnAuditSync" class="btn-mini" type="button" title="Ler a auditoria salva nas abas do jogo abertas no launcher">Puxar das abas</button>
+        <button id="btnAuditImport" class="btn-mini" type="button" title="Importar o JSON exportado pelo auditor">Importar JSON</button>
+        <button id="btnAuditExportJson" class="btn-mini" type="button" title="Exportar tudo, incluindo senhas (backup)">Exportar JSON</button>
+        <button id="btnAuditExportCsv" class="btn-mini" type="button" title="Exportar planilha, sem senhas">Exportar CSV</button>
+        <button id="btnAuditClear" class="btn-mini danger" type="button" title="Apagar todos os registros do painel">Limpar</button>
+        <button id="btnAuditBack" class="btn-mini" type="button">← Contas</button>
+      </div>
+    </header>
+
+    <input id="auditFile" type="file" accept="application/json,.json" hidden />
+
+    <div id="auditStats" class="audit-stats"></div>
+
+    <div class="audit-filters">
+      <input id="auditSearch" type="search" placeholder="Buscar por nick, e-mail, uid ou herói…" autocomplete="off" spellcheck="false" />
+      <select id="auditStatus" aria-label="Filtrar por veredito">
+        <option value="todas">Todos os vereditos</option>
+        <option value="boa">Só boas (≥1 supremo)</option>
+        <option value="ruim">Só ruins</option>
+        <option value="parcial">Só avaliação parcial</option>
+        <option value="pendente">Sem veredito</option>
+        <option value="falha">Falharam</option>
+      </select>
+      <select id="auditSort" aria-label="Ordenar">
+        <option value="recentes">Mais recentes</option>
+        <option value="supremos">Mais supremos</option>
+        <option value="miticos">Mais míticos</option>
+        <option value="nick">Nick (A-Z)</option>
+      </select>
+    </div>
+
+    <div class="audit-table-wrap">
+      <table id="auditTable" class="audit-table" hidden>
+        <thead>
+          <tr>
+            <th aria-label="Expandir"></th>
+            <th>Conta</th>
+            <th>Veredito</th>
+            <th>Míticos</th>
+            <th>Supremos</th>
+            <th>Heróis lendários</th>
+            <th>Atualizada</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="auditRows"></tbody>
+      </table>
+      <p id="auditEmpty" class="audit-empty" hidden></p>
+    </div>
+  </section>
 
   <div id="layoutMenu" class="layout-menu" role="menu" aria-label="Escolher layout">
     <button type="button" role="menuitem" data-layout="equal">
@@ -153,5 +218,6 @@
   </dialog>
 
   <script src="renderer.js"></script>
+  <script src="auditoria.js"></script>
 </body>
 </html>

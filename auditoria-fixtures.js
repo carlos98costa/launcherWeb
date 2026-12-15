@@ -1,0 +1,86 @@
+'use strict';
+
+/** Contas de exemplo usadas no teste do painel e na prévia visual. */
+module.exports = {
+  FIXTURES: [
+  {
+    email: 'thiago.santos.77f7g5pin6@buslink24.com',
+    pw: 'senhaUm',
+    nick: 'ThiagoSantos503',
+    status: 'ruim',
+    criado: true,
+    criadoEm: 1797260130206,
+    atualizadoEm: 1797260185520,
+    uid: 'UID_THIAGO',
+    contagens: { fonte: 'perfil do jogo', miticos: { itens: 4, herois: 3, total: 7 }, supremos: { itens: 0, herois: 0, total: 0 } },
+    herois: [
+      { id: 23, nome: 'Brax', raridade: 'Mítico', r: 5, nivel: 1, poder: '131', poderNumero: 131, poderAproximado: false, potencial: 36, potencialFaixa: 'Fraco', fonte: 'detalhe do herói' },
+      { id: 52, nome: 'Aeron', raridade: 'Mítico', r: 5, nivel: 1, poder: '1,63K', poderNumero: 1630, poderAproximado: true, potencial: 87, potencialFaixa: 'Excelente', fonte: 'detalhe do herói' },
+      { id: 138, r: 5, raridade: 'Mítico', nivel: 1, erro: 'card do herói não encontrado' },
+    ],
+    divergencia: null,
+    erroPerfil: null,
+  },
+  {
+    email: 'amanda.rocha.4jpuz3sflw@buslink24.com',
+    pw: 'senhaDois',
+    nick: 'AmandaRocha391',
+    status: 'boa',
+    criado: true,
+    criadoEm: 1797260205835,
+    atualizadoEm: 1797260261833,
+    uid: 'UID_AMANDA',
+    contagens: { fonte: 'perfil do jogo', miticos: { itens: 10, herois: 1, total: 11 }, supremos: { itens: 1, herois: 1, total: 2 } },
+    herois: [
+      { id: 47, nome: 'Naja', raridade: 'Supremo', r: 6, nivel: 1, poder: '1,82K', poderNumero: 1820, poderAproximado: true, potencial: 94, potencialFaixa: 'Fenomenal', fonte: 'detalhe do herói' },
+      { id: 25, nome: 'Karen', raridade: 'Mítico', r: 5, nivel: 1, poder: '440', poderNumero: 440, poderAproximado: false, potencial: 42, potencialFaixa: 'Bom', fonte: 'detalhe do herói' },
+    ],
+    detalhesSupremos: ['1 item(ns)', '1 herói(s)'],
+  },
+  {
+    // formato antigo: contagens na raiz, sem o objeto contagens
+    email: 'antiga@buslink24.com',
+    pw: 'senhaTres',
+    nick: 'AntigaFormat',
+    status: 'ruim',
+    criadoEm: 1797000000000,
+    atualizadoEm: 1797000000000,
+    uid: 'UID_ANTIGA',
+    miticos: { itens: 5, herois: 1, total: 6 },
+    supremos: { itens: 0, herois: 0, total: 0 },
+  },
+  {
+    // avaliação parcial: heróis lidos, itens não contados
+    email: 'parcial@buslink24.com',
+    pw: 'senhaQuatro',
+    nick: 'ContaParcial',
+    status: 'avaliação parcial',
+    criado: true,
+    criadoEm: 1797100000000,
+    atualizadoEm: 1797100000000,
+    uid: 'UID_PARCIAL',
+    contagens: { fonte: 'estado local (perfil indisponível; itens não contados)', miticos: { itens: null, herois: 2, total: null }, supremos: { itens: null, herois: 0, total: null } },
+    herois: [{ id: 9, nome: 'Isa', raridade: 'Mítico', r: 5, poder: '811', poderNumero: 811, potencial: 82, potencialFaixa: 'Excelente' }],
+  },
+  {
+    email: 'marina.silva.nqip9sh6zm@buslink24.com',
+    pw: 'senhaCinco',
+    nick: 'MarinaSilva162',
+    status: 'criação não confirmada',
+    criado: null,
+    criadoEm: 1797259464430,
+    atualizadoEm: 1797259464751,
+    erro: 'não logou: Esse nick não é permitido (política). Escolha outro.',
+  },
+  {
+    email: 'jose.ribeiro.rfzr2mcu5t@buslink24.com',
+    pw: 'senhaSeis',
+    nick: 'JoseRibeiro495',
+    status: 'aguardando avaliação',
+    criado: true,
+    criadoEm: 1797259607851,
+    atualizadoEm: 1797259616083,
+    uid: 'UID_JOSE',
+  },
+],
+};

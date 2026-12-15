@@ -1,7 +1,8 @@
-const { app, BrowserWindow, ipcMain, session, webContents } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, session, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
+const { registrarIpcAuditoria } = require('./auditoria-ipc.js');
 
 const CONFIG_PATH = path.join(app.getPath('userData'), 'config.json');
 
@@ -438,6 +439,10 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
+
+/* ---------------- auditoria do Valor Idle (painel) ---------------- */
+
+registrarIpcAuditoria({ ipcMain, dialog, BrowserWindow, app });
 
 ipcMain.handle('config:get', () => loadConfig());
 

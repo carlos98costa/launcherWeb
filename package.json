@@ -6,6 +6,10 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron .",
+    "test": "node auditoria-store.test.js && electron auditoria-painel.test.js",
+    "test:store": "node auditoria-store.test.js",
+    "test:painel": "electron auditoria-painel.test.js",
+    "preview:painel": "electron auditoria-painel.preview.js",
     "build": "electron-builder --win",
     "build:dir": "electron-builder --win --dir"
   },
@@ -26,6 +30,9 @@
       "preload.js",
       "guest-preload.js",
       "renderer.js",
+      "auditoria.js",
+      "auditoria-store.js",
+      "auditoria-ipc.js",
       "index.html",
       "popout.html",
       "styles.css",

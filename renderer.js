@@ -1110,6 +1110,8 @@ function createPane(accountId, options = {}) {
   webview.addEventListener('dom-ready', () => {
     applyZoomToWebview(getZoomFactor(accountId));
     void injectSampleTools(webview);
+    // painel de auditoria: se esta conta foi aberta por lá, preenche o login
+    window.__viAudit?.webviewPronta?.(webview);
   });
 
   webview.addEventListener('did-finish-load', () => {

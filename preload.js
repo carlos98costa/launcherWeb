@@ -7,6 +7,12 @@ contextBridge.exposeInMainWorld('launcher', {
   getSampleToolsBundle: () => ipcRenderer.invoke('extensions:getSampleToolsBundle'),
   getGuestPreloadUrl: () => ipcRenderer.invoke('extensions:getGuestPreloadUrl'),
   invalidateScriptCache: () => ipcRenderer.invoke('extensions:invalidateScriptCache'),
+  // auditoria do Valor Idle (painel)
+  viGet: () => ipcRenderer.invoke('vi:get'),
+  viMerge: (registros) => ipcRenderer.invoke('vi:merge', registros),
+  viRemove: (ids) => ipcRenderer.invoke('vi:remove', ids),
+  viClear: () => ipcRenderer.invoke('vi:clear'),
+  viExportFile: (payload) => ipcRenderer.invoke('vi:exportFile', payload),
   clearAccount: (accountId) => ipcRenderer.invoke('session:clearAccount', accountId),
   clearAll: (count) => ipcRenderer.invoke('session:clearAll', count),
   sendWebviewClick: (webContentsId, x, y, restore) =>
