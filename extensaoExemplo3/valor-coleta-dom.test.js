@@ -109,9 +109,18 @@ function montarJogo(opcoes = {}) {
   });
 
   function procurar(sel) {
-    if (sel === '[data-act="hudChest"]') return botao('hudChest', () => { if (estado.bloqueio) return; estado.painel = true; estado.buscas = 0; });
+    if (sel === '[data-act="hudChest"]') return botao('hudChest', () => {
+      if (estado.bloqueio) return;
+      if (o.semEspaco) { estado.bloqueio = true; return; }
+      estado.painel = true;
+      estado.buscas = 0;
+    });
+    if (sel === '#modalBox.m-pick .cxg-full p') {
+      return estado.bloqueio && o.semEspaco ? el({ textContent: o.semEspaco }) : null;
+    }
     if (sel === '[data-act="postOpen"]') return botao('postOpen', () => { estado.correio = true; });
     if (sel === '#modalBox.m-cxg') return estado.painel ? painelEl : null;
+    if (sel === '#modalBox.m-pick') return estado.bloqueio ? el({ className: 'modal-box m-pick' }) : null;
     if (sel === '#modalBox.m-post') return estado.correio ? el() : null;
     if (sel === '#modalBox.m-cxg #cxgBtns') {
       if (!estado.painel) return null;
@@ -172,7 +181,10 @@ function montarJogo(opcoes = {}) {
     createElement: () => el(),
     getElementById(id) {
       if (id === 'modal') return classeLista(el(), estado.painel || estado.correio || estado.bloqueio ? '' : 'hidden');
-      if (id === 'modalBox') return estado.painel ? painelEl : (estado.correio || estado.bloqueio ? el() : null);
+      if (id === 'modalBox') {
+        if (estado.bloqueio) return el({ className: 'modal-box m-pick' });
+        return estado.painel ? painelEl : (estado.correio ? el() : null);
+      }
       return null;
     },
     querySelectorAll(sel) {
@@ -343,13 +355,25 @@ test('se a API falhar, cai para a tela e ainda abre os baús', async () => {
 });
 
 
-test('modal de outro assunto aberto por cima ("Inventário cheio", m-pick) é fechado antes de abrir os baús', async () => {
+test('modal de outro assunto (recompensa offline, m-pick) é fechado antes de abrir os baús', async () => {
   const { api, estado } = montarJogo({ baus: { branco: 3 }, vip: true, bloqueio: true });
   const r = resultadoVazio();
   await api.abrirBaus(r);
   assert.ok(estado.cliques.indexOf('closeModal') >= 0, 'fechou o modal que bloqueava');
   assert.equal(estado.restantes.branco, 0, 'e abriu os baús depois');
   assert.equal(r.baus.abertos, 3);
+});
+
+test('Inventário cheio ao clicar no HUD encerra a coleta sem tentar de novo', async () => {
+  const motivo = 'Você não tem espaço no inventário para pegar mais itens.';
+  const { api, estado } = montarJogo({ baus: { branco: 1 }, cartas: 1, semEspaco: motivo });
+  const r = await api.cuidarDaConta({});
+  assert.equal(r.erro, 'Inventário cheio: ' + motivo);
+  assert.equal(r.fase, 'baús');
+  assert.equal(r.correio.pegas, 1, 'preserva a coleta já feita');
+  assert.equal(r.baus.abertos, 0);
+  assert.equal(estado.restantes.branco, 1);
+  assert.equal(estado.cliques.filter((acao) => acao === 'hudChest').length, 1);
 });
 
 test('o __VI que chega tarde (jogo ainda subindo) é esperado: usa a API e não a tela', async () => {

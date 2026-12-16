@@ -387,11 +387,12 @@
     return achados;
   }
 
-  /** sessão desta aba: o uid do save mais recente (+ se tem token do servidor) */
-  function sessaoDaAba() {
+  /** Sem UID, usa o save mais recente; com UID, nunca substitui pelo de outra conta. */
+  function sessaoDaAba(uidPedido) {
     var lista = lerSaves();
-    if (!lista.length) return null;
-    return { uid: lista[0].uid, token: lista[0].token, quantosSaves: lista.length, salvosEm: lista[0].em };
+    var salvo = uidPedido ? lista.find(function (s) { return s.uid === uidPedido; }) : lista[0];
+    if (!salvo) return null;
+    return { uid: salvo.uid, token: salvo.token, quantosSaves: lista.length, salvosEm: salvo.em };
   }
 
   function papelDoHeroi(h) {
@@ -476,9 +477,12 @@
    */
   function auditarDoSave(uidPedido) {
     var lista = lerSaves();
-    if (!lista.length) return null;
-    var escolhido = lista[0], i;
-    if (uidPedido) for (i = 0; i < lista.length; i++) if (lista[i].uid === uidPedido) { escolhido = lista[i]; break; }
+    var escolhido = uidPedido ? lista.find(function (s) { return s.uid === uidPedido; }) : lista[0];
+    if (!escolhido) return null;
+    var i, regras = regrasDoJogo();
+    // O estado vivo só pode completar os atributos do save da própria conta.
+    var atual = regras && regras.ACCT && regras.ACCT();
+    if (atual && atual.user ? atual.user.uid !== escolhido.uid : lista.length > 1) regras = null;
 
     var save = escolhido.save;
     var heroisBrutos = Array.isArray(save.heroes) ? save.heroes : [];
@@ -495,7 +499,7 @@
       if (!h || (h.r | 0) < 5) continue;          // só míticos (5) e supremos (6) interessam à auditoria
       ag = AGENTES[h.a | 0] || ['Herói ' + (h.a | 0), ''];
       var pot = potencialDoHeroi(h);
-      var jogo = regrasDoJogo();
+      var jogo = regras;
       var vivo = jogo ? objetoVivo(jogo, 'heroes', h.id, h) : h;
       var calc = null;
       if (jogo) {
@@ -528,7 +532,7 @@
       var item = itensBrutos[i];
       if (!item || (item.r | 0) < 5) continue;
       var dono = heroiQueUsa(heroisBrutos, item.id);
-      var jogoI = regrasDoJogo();
+      var jogoI = regras;
       var vivoI = jogoI ? objetoVivo(jogoI, 'items', item.id, item) : item;
       var linhas = [], textos = null, incompleto = false;
       if (jogoI) { try { textos = jogoI.itemLines(vivoI); } catch (e2) { textos = null; } }
@@ -1215,19 +1219,23 @@
    */
   async function abrirPainel(seletorBotao, classe, pronto, tentativas, mensagem) {
     var i, botao, tela;
-    for (i = 0; i < tentativas; i++) {
+    for (i = 0; i <= tentativas; i++) {
       checarParada();
       if (caixaVisivel(classe) && (!pronto || pronto())) return;
+      // O HUD também abre o aviso de falta de espaço. Fechá-lo e clicar de novo não libera vagas.
+      if (classe === 'm-cxg' && caixaVisivel('m-pick')) {
+        var aviso = document.querySelector('#modalBox.m-pick .cxg-full p');
+        if (aviso) throw new Error('Inventário cheio: ' + String(aviso.textContent || '').trim());
+      }
+      if (i === tentativas) break;
       if (i % 10 === 0) {
-        // outro painel aberto por cima (ex.: "Inventário cheio", o m-pick do jogo) engole o clique:
-        // fecha primeiro, senão o painel pedido nunca abre
+        // Um modal alheio (ex.: recompensa offline) pode impedir a abertura do painel pedido.
         if (modalAberto() && !caixaVisivel(classe)) { fecharModais(); await wait(400); }
         botao = document.querySelector(seletorBotao);
         if (botao && !caixaVisivel(classe)) { try { botao.click(); } catch (e) {} }
       }
       await wait(250);
     }
-    if (caixaVisivel(classe) && (!pronto || pronto())) return;
     var caixa = document.getElementById('modalBox');
     tela = ' (botão ' + (document.querySelector(seletorBotao) ? 'existe' : 'ausente') +
       ', painel: ' + (caixa ? String(caixa.className || '').trim() || 'vazio' : 'sem #modalBox') + ')';
@@ -1702,7 +1710,7 @@
       return 'parada';
     },
     /** sessão desta aba lida do save do jogo (o que o launcher usa para saber que logou) */
-    sessao: function () { return sessaoDaAba(); },
+    sessao: function (uidPedido) { return sessaoDaAba(uidPedido); },
 
     /**
      * Auditoria sob demanda lendo o save do jogo — é o que o launcher usa em
@@ -1713,15 +1721,13 @@
       limparParada();                            // um "parar" antigo não pode abortar esta leitura
       var travada = limiteDeRede();
       if (travada) return { erro: travada, limiteRede: true, status: 'limite de rede' };
-      var sessao = sessaoDaAba();
-      if (!sessao) return { erro: 'sem save nesta aba (conta não está logada aqui)' };
       var ficha = null;
       try {
-        ficha = auditarDoSave(uidPedido || sessao.uid);
+        ficha = auditarDoSave(uidPedido);
       } catch (e) {
         return { erro: 'leitura do save falhou: ' + ((e && e.message) || e) };
       }
-      if (!ficha) return { erro: 'não achei o save desta conta' };
+      if (!ficha) return { codigo: 'sem-save', erro: uidPedido ? 'não achei o save desta conta nesta aba' : 'sem save nesta aba (conta não está logada aqui)' };
 
       var supremo = ficha.contagens.supremos.total > 0;
       var bicho = {

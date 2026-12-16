@@ -460,6 +460,9 @@ assert.strictEqual(capuzSem.linhasIncompletas, true, 'não finge que leu o efeit
 assert.strictEqual(semRegras.herois[0].atributos.def.itens, null, 'sem cálculo do jogo não inventa bônus');
 console.log('OK: itens de Capacete/Acessório, nome com refino, slot e bônus dos atributos vêm das regras do jogo; sem elas avisa "incompleto"');
 
+assert.strictEqual(sessaoDaAba('UID_NAO_EXISTE'), null, 'a aba não confirma o UID de outro save');
+assert.strictEqual(auditarDoSave('UID_NAO_EXISTE'), null, 'um UID ausente nunca devolve o save de outra conta');
+
 // aba sem save nenhum: o auditor avisa em vez de inventar
 global.localStorage = { length: 0, key: () => null, getItem: () => null, setItem: () => {} };
 assert.strictEqual(sessaoDaAba(), null, 'sem save não existe sessão');

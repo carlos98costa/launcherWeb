@@ -635,6 +635,10 @@ async function principal() {
             }
             if (c.includes('auditarAgora')) {
               if (limitada) return { erro: 'limite de rede: LIMITE DE CONTAS NESTA REDE — Esta rede já tem 4 contas do VALOR IDLE.', limiteRede: true, status: 'limite de rede' };
+              if (window.__saveAtrasado && login.includes('marina')) {
+                window.__saveAtrasado = false;
+                return { erro: 'sem save nesta aba (conta não está logada aqui)', codigo: 'sem-save' };
+              }
               if (login.includes('vindadaaba') && window.__falharDeProposito) return { erro: 'leitura do save falhou: teste de falha proposital' };
               window.__emAndamento += 1;                                   // mede quantas abas leem ao mesmo tempo
               window.__maxParalelo = Math.max(window.__maxParalelo, window.__emAndamento);
@@ -691,6 +695,7 @@ async function principal() {
   checar('o campo aceita o valor sem limite', (await rodar("document.getElementById('auditParalelas').value")) === '2' && (await rodar("document.getElementById('auditParalelas').max")) === '', 'sem atributo max');
 
   const fechadasAntes = JSON.parse(await rodar('JSON.stringify(window.__fechadas)')).length;
+  const criadasAntes = await rodar('window.__novasAbas.length');
   await rodar("document.getElementById('btnAuditAuditar').click()");
   await rodar('new Promise(r => setTimeout(r, 400))');
   const statusDurante = await rodar("document.getElementById('auditFilaStatus').textContent");
@@ -702,7 +707,7 @@ async function principal() {
   const statusFim = await rodar("document.getElementById('auditFilaStatus').textContent");
   checar('fila paralela dá conta de todas as contas', /fila: 3\/3 auditada/.test(statusFim) && /2 abas ao mesmo tempo/.test(statusFim), statusFim);
   const novasAbas = JSON.parse(await rodar('JSON.stringify(window.__novasAbas)'));
-  checar('cria aba nova quando as livres acabam (sem repetir id)', novasAbas.length === 1 && novasAbas[0] === 9, JSON.stringify(novasAbas));
+  checar('cria aba nova quando as livres acabam (sem repetir id)', novasAbas.length > criadasAntes && new Set(novasAbas).size === novasAbas.length, JSON.stringify(novasAbas));
   const fechadasDepois = JSON.parse(await rodar('JSON.stringify(window.__fechadas)'));
   checar('fecha a aba de cada conta do lote paralelo', fechadasDepois.length === fechadasAntes + 3, JSON.stringify(fechadasDepois));
 
@@ -822,6 +827,17 @@ async function principal() {
   await rodar("window.__coletas = []");
   await rodar("document.getElementById('auditComCorreio').checked = false");
   await filtrarPor('todos');
+  // Já há um save da conta em outra aba, mas ela não está no mapa do launcher.
+  await rodar("window.__loginPorAba.aba2 = 'jose.ribeiro.rfzr2mcu5t@buslink24.com'; window.__zeradas = []");
+  const fechadasAntesReuso = await rodar('window.__fechadas.length');
+  await escolherSo('JoseRibeiro');
+  await rodar("document.getElementById('btnAuditAuditar').click()");
+  const statusReuso = await esperarFila();
+  const reuso = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-historico.json'), 'utf8')).execucoes[0].contas[0];
+  checar('reusa a aba com o save da conta certa, sem novo login nem fechar',
+    reuso && reuso.ok && reuso.aba === 2 && (await rodar('window.__zeradas.length')) === 0 &&
+      (await rodar('window.__fechadas.length')) === fechadasAntesReuso, statusReuso);
+  await rodar("window.__saveAtrasado = true");
   await escolherSo('MarinaSilva');
   await rodar("document.getElementById('btnAuditAuditar').click()");
   const statusSemColeta = await esperarFila();
@@ -829,6 +845,8 @@ async function principal() {
   console.log('depuração OFF — status:', statusSemColeta, '| debug:', await rodar("JSON.stringify(window.__painelDebug())"), '| seleção:', await rodar("document.getElementById('auditSelInfo').textContent"));
   checar('a auditoria sem a opção termina sem falha', statusSemColeta.indexOf('fila: 1/1 auditada') === 0, statusSemColeta);
   checar('sem a opção, a auditoria não mexe no correio', (await rodar("JSON.stringify(window.__coletas)")) === '[]', await rodar("JSON.stringify(window.__coletas)"));
+  checar('ao entrar em uma conta sem save, preserva a aba logada em outra conta', await rodar("Boolean(window.__loginPorAba.aba2?.includes('jose.ribeiro')) && !window.__zeradas.includes(2)"));
+  await rodar("delete window.__loginPorAba.aba2");
 
   // com a opção ligada, a mesma auditoria já pega o correio e abre os baús
   await rodar("window.__coletas = []");

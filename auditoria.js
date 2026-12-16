@@ -1065,10 +1065,10 @@
   }
 
   /** primeira aba aberta que não está rodando nenhuma conta (nem reservada por outra) */
-  function abaSemConta() {
+  function abaSemConta(ignorar = new Set()) {
     const mapa = contasEmUso();
     const abertas = window.__viGrade?.contasAbertas?.() || [];
-    const ocupadas = new Set([...Object.keys(mapa), ...estado.reservadas].map(String));
+    const ocupadas = new Set([...Object.keys(mapa), ...estado.reservadas, ...ignorar].map(String));
     return abertas.find((id) => !ocupadas.has(String(id))) ?? null;
   }
 
@@ -1077,10 +1077,10 @@
    * marcada na hora (antes de qualquer await) para que duas contas em paralelo
    * não peguem a mesma aba.
    */
-  async function reservarAba() {
+  async function reservarAba(ignorar) {
     const grade = window.__viGrade;
     if (!grade) throw new Error('a grade do launcher não respondeu');
-    const livre = abaSemConta();
+    const livre = abaSemConta(ignorar);
     if (livre != null) {
       estado.reservadas.add(String(livre));
       return livre;
@@ -1126,7 +1126,13 @@
     pane._pendingLogin = { email: registro.email, pw: registro.pw };
     if (pane._urlInput) pane._urlInput.value = URL_JOGO;
     if (pane._webview) {
-      await zerarAba(pane._webview, aba); // sem isso a aba reabre a conta que estava nela antes
+      try {
+        await zerarAba(pane._webview, aba); // sem isso a aba reabre a conta que estava nela antes
+      } catch (err) {
+        pane._pendingLogin = null;
+        liberarReserva(aba);
+        return toast(err.message, 'erro');
+      }
       pane._webview.src = URL_JOGO;
       pane._showWebview?.();
     }
@@ -1433,8 +1439,9 @@
       '(window.__viAuditor && window.__viAuditor.auditarAgora) ? window.__viAuditor.auditarAgora(' + JSON.stringify(uid || '') + ') : null',
       true,
     );
-    if (!ficha) throw new Error('a aba não tem o auditor (página fora do Valor Idle?)');
+    if (!ficha || ficha.codigo === 'sem-save') return null;
     if (ficha.erro) throw new Error(ficha.erro);
+    if (uid && ficha.uid !== uid) throw new Error('o save lido não pertence à conta solicitada');
     return ficha;
   }
 
@@ -1450,11 +1457,11 @@
     for (let volta = 0; volta < 8; volta += 1) {
       await espera(leituraEstavelMs());
       const nova = await lerUmaVez(webview, uid);
-      const igual = assinaturaDaFicha(nova) === assinaturaDaFicha(ficha);
+      const igual = nova && ficha && assinaturaDaFicha(nova) === assinaturaDaFicha(ficha);
       ficha = nova;
       if (igual) break;
     }
-    if (uid && ficha.uid && ficha.uid !== uid) throw new Error('o save lido é de outra conta (' + String(ficha.uid).slice(0, 8) + '…)');
+    if (!ficha) throw new Error('a aba não disponibilizou o save da conta a tempo');
     return ficha;
   }
 
@@ -1501,23 +1508,60 @@
       }
     } catch (_) {}
     try {
-      await window.launcher.clearAccount(Number(aba));
+      if (await window.launcher.clearAccount(Number(aba)) !== true) throw new Error('limpeza não confirmada');
     } catch (err) {
-      console.warn('[auditoria] não consegui limpar a aba', aba, err && err.message);
+      throw new Error('não consegui limpar a sessão antiga da aba ' + aba + '; login não iniciado', { cause: err });
     }
   }
 
-  async function comContaAberta(registro, { fecharAba: deveFechar, avisar, diag, exigirUid }, trabalho) {
+  // Procura o save pela identidade, sem navegar nem limpar abas abertas pelo usuário.
+  async function localizarSaveDaConta(grade, uid, ocupadas) {
+    let encontrada = null;
+    for (const id of grade.contasAbertas()) {
+      const aba = Number(id);
+      const webview = grade.panePorId(aba)?._webview;
+      if (!webview || !/valoridle\.com\.br/.test(urlDaAba(webview))) continue;
+      let temSave;
+      try { temSave = await webview.executeJavaScript(SONDAS_SESSAO[0], true); } catch (_) { continue; }
+      if (!temSave?.uid) continue;
+      ocupadas.add(aba);
+      if (!uid || encontrada != null) continue;
+      let salvo = temSave;
+      if (salvo.uid !== uid) {
+        try {
+          salvo = await webview.executeJavaScript(
+            `window.__viAuditor?.sessao(${JSON.stringify(uid)}) || null`, true,
+          );
+        } catch (_) { continue; }
+      }
+      if (salvo?.uid === uid && !estado.reservadas.has(String(aba)) && !abasDaFila.has(aba) && !abasTrabalhando.has(webview)) {
+        encontrada = aba;
+      }
+    }
+    return encontrada;
+  }
+
+  async function comContaAberta(registro, { fecharAba: deveFechar, avisar, diag, exigirUid, reusarSave }, trabalho) {
     fase(diag, 'preparando');
     if (exigirUid && (typeof registro.uid !== 'string' || !registro.uid.trim())) throw new Error('UID esperado ausente; operação bloqueada');
     const grade = window.__viGrade;
     if (!grade) throw new Error('a grade do launcher não respondeu');
 
-    let aba = abaDaConta(registro);
+    const ocupadas = new Set();
+    const salva = reusarSave ? await ouParada(localizarSaveDaConta(grade, registro.uid, ocupadas)) : null;
+    const reusou = salva != null && !estado.reservadas.has(String(salva)) && !abasDaFila.has(salva);
+    let aba = reusou ? salva : (reusarSave ? null : abaDaConta(registro));
     if (aba != null && !grade.panePorId(aba)) aba = null;
     let reservou = false;
-    if (aba == null) {
-      aba = await reservarAba();
+    const emprestada = reusou && aba != null;
+    if (emprestada) {
+      estado.reservadas.add(String(aba));
+      reservou = true;
+    } else if (aba == null) {
+      if (reusarSave && (!registro.email || !registro.pw)) {
+        throw new Error('não há save desta conta nas abas abertas; cadastre e-mail e senha ou entre no jogo primeiro');
+      }
+      aba = await reservarAba(ocupadas);
       reservou = true;
     }
 
@@ -1529,10 +1573,14 @@
       webview = pane._webview;
       if (!webview) throw new Error('a aba ' + aba + ' não tem navegador');
       abasTrabalhando.add(webview);
-      abasDaFila.add(Number(aba));
+      if (!emprestada) abasDaFila.add(Number(aba));
       if (diag) {
         diag.aba = aba;
         captura = capturarConsole(webview, diag);
+      }
+      if (emprestada) {
+        fase(diag, 'lendo save na aba aberta');
+        return await ouParada(trabalho(webview, aba, registro.uid));
       }
 
       // aba reaproveitada (ou recriada com o mesmo número): a partição persist:account-N ainda
@@ -1577,7 +1625,7 @@
       if (captura) captura.remover();
       // fecha a aba da conta terminada também quando ela FALHOU (login, outra conta, limite de
       // rede…): antes só a que deu certo fechava e as que falhavam ficavam abertas acumulando
-      if (deveFechar) {
+      if (deveFechar && !emprestada) {
         try { await grade.fecharAba(aba); } catch (_) {}
         try { await liberarAba(aba); } catch (_) {}
       }
@@ -1685,9 +1733,9 @@
 
   /** audita a conta (perfil + heróis + itens) e grava */
   function auditarUmaConta(registro, opcoes) {
-    return comContaAberta(registro, opcoes, async (webview, _aba, uid) => {
+    return comContaAberta(registro, { ...opcoes, reusarSave: true }, async (webview, _aba, uid) => {
       const ficha = await lerContaDaAba(webview, uid);
-      await window.launcher.viMerge([ficha]);
+      await window.launcher.viMerge([{ ...ficha, email: registro.email || ficha.email }]);
       return ficha;
     });
   }
@@ -2205,7 +2253,7 @@
       if (!silencioso) {
         toast(
           semSave
-            ? `${noJogo.length} aba(s) no jogo e nenhuma logada (sem save nesta aba)`
+            ? 'Nenhuma aba aberta tem um save legível. Selecione a conta e use “Auditar selecionadas” para procurar o save ou fazer login.'
             : `${noJogo.length} aba(s) no jogo, nenhuma com auditoria`,
           'erro',
         );
