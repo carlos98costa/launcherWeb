@@ -51,7 +51,14 @@
       cx.setAttribute('data-vi-auto', par[0]);
       cx.checked = !!CFG[par[0]];
       cx.style.cssText = 'margin-right:5px;vertical-align:middle';
-      cx.addEventListener('change', function () { CFG[par[0]] = cx.checked; gravar(); say(par[1] + (cx.checked ? ': ligado' : ': desligado')); });
+      cx.addEventListener('change', function () {
+        CFG[par[0]] = cx.checked; gravar(); say(par[1] + (cx.checked ? ': ligado' : ': desligado'));
+        // religar o interruptor de cupons força a checagem na hora (sem esperar o ciclo de 5 min)
+        if (par[0] === 'cupons' && cx.checked) {
+          var V = window.__VI;
+          if (!CFG.off && V && V.ACCT && V.ACCT().user) checarCuponsAgora(V);
+        }
+      });
       rot.appendChild(cx);
       rot.appendChild(document.createTextNode(par[1]));
       if (LIMPEZAS[par[0]]) rot.appendChild(seletorRaridade(par[0]));
@@ -185,6 +192,14 @@
     if (CFG.reciclar) await reciclarDuplicatas(V, motivo);
   }
 
+  /* Pós-lançamento o servidor trata "abrir vários de uma vez" como vantagem do VIP: sem VIP só o
+     Baú Branco (fora da masmorra) abre em leva, até 10 por vez (W10_DAY=10 vezes/dia); o resto é 1 a 1. */
+  function loteBau(vip, k, masm, resta) {
+    if (vip) return Math.min(200, resta);
+    if (k === 'branco' && !masm) return Math.min(10, resta);
+    return 1;
+  }
+
   /* ---------- 4. baús: todos os tipos + masmorra, e equipa se entrou coisa nova ---------- */
   async function sweepBaus(V) {
     if (busyB) return; busyB = true;
@@ -192,11 +207,12 @@
       var uid = V.ACCT().user.uid, st = null;
       try { st = await V.read('state', uid); } catch (e) { say('state: ' + String(e && e.message).slice(0, 45)); return; }
       if (!st || !st.chests) { say('sem estado do servidor'); return; }
-      var tipos = ['branco', 'azul', 'dourado', 'vermelho'], total = 0, novos = 0, melhorR = -1, i, k, n, c, r, got, g, res, j, e0, kk, a;
+      var vip = false; try { vip = typeof V.vipOn === 'function' && !!V.vipOn(); } catch (e) {}
+      var tipos = ['branco', 'azul', 'dourado', 'vermelho'], total = 0, novos = 0, melhorR = -1, i, k, n, c, r, got, g, res, j, e0, kk, a, um1, msg;
       for (i = 0; i < tipos.length; i++) {
-        k = tipos[i]; n = st.chests[k] | 0; g = 0;
-        while (n > 0 && g++ < 8 && total < CFG.maxPorCiclo) {
-          c = Math.min(200, n);
+        k = tipos[i]; n = st.chests[k] | 0; g = 0; um1 = false;
+        while (n > 0 && g++ < CFG.maxPorCiclo && total < CFG.maxPorCiclo) {
+          c = um1 ? 1 : loteBau(vip, k, false, n);
           try {
             r = await V.mkCall('chest', { k: k, n: c, key: 'auto' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
             res = r.res || []; got = res.length; total += got; n -= got;
@@ -205,23 +221,30 @@
               if (e0 && !e0.sold) { novos++; if (e0.obj && e0.obj.r > melhorR) melhorR = e0.obj.r; }
             }
             if (!got) { say(k + ': servidor liberou 0'); break; }
-          } catch (e) { say(k + ': ERRO ' + String(e && e.message).slice(0, 45)); break; }
+          } catch (e) {
+            msg = String(e && e.message || '');
+            if (!um1 && c > 1 && /vantagem do VIP|Abrir 10 juntos/.test(msg)) { um1 = true; continue; }   // sem VIP: cai para 1 a 1
+            say(k + ': ERRO ' + msg.slice(0, 45)); break;
+          }
           await wait(CFG.gapMs);
         }
         if ((st.chests[k] | 0) > 0 && n < (st.chests[k] | 0)) say(k + ': +' + ((st.chests[k] | 0) - n));
       }
       var dch = V.S().dchests || [], dc = {};
       for (i = 0; i < dch.length; i++) { kk = dch[i].c + ':' + dch[i].slot; dc[kk] = (dc[kk] || 0) + 1; }
-      var ks = Object.keys(dc);
+      var ks = Object.keys(dc), restaD, abD, gd;
       for (i = 0; i < ks.length; i++) {
-        a = ks[i].split(':');
-        try {
-          r = await V.mkCall('chest', { k: a[0], slot: a[1], n: dc[ks[i]], key: 'autod' + Date.now().toString(36) });
-          res = r.res || [];
-          for (j = 0; j < res.length; j++) { e0 = res[j]; if (e0 && !e0.sold) { novos++; if (e0.obj && e0.obj.r > melhorR) melhorR = e0.obj.r; } }
-          say('masm ' + ks[i] + ': +' + res.length);
-        } catch (e) { say('masm ' + ks[i] + ': ' + String(e && e.message).slice(0, 40)); }
-        await wait(CFG.gapMs);
+        a = ks[i].split(':'); restaD = dc[ks[i]]; abD = 0; gd = 0;
+        while (restaD > 0 && gd++ < CFG.maxPorCiclo) {
+          try {
+            r = await V.mkCall('chest', { k: a[0], slot: a[1], n: loteBau(vip, a[0], true, restaD), key: 'autod' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+            res = r.res || []; if (!res.length) break;
+            for (j = 0; j < res.length; j++) { e0 = res[j]; if (e0 && !e0.sold) { novos++; if (e0.obj && e0.obj.r > melhorR) melhorR = e0.obj.r; } }
+            abD += res.length; restaD -= res.length;
+          } catch (e) { say('masm ' + ks[i] + ': ' + String(e && e.message).slice(0, 40)); break; }
+          await wait(CFG.gapMs);
+        }
+        if (abD) say('masm ' + ks[i] + ': +' + abD);
       }
       if (total > 0) {
         try { await V.mkSync(); } catch (e) {}
@@ -390,6 +413,16 @@
       // o prêmio de cupom chega como carta: pega logo em seguida
       if (CFG.correio || cupons > 0) cartas = await sweepCorreio(V);
       if (cartas > 0 && CFG.baus) sweepBaus(V);          // carta costuma trazer baús
+    } finally { busyR = false; }
+  }
+
+  /* religar o interruptor de cupons: tenta os códigos agora (mesma ordem da rotina: cupom → correio → baú) */
+  async function checarCuponsAgora(V) {
+    if (busyR) return; busyR = true;
+    try {
+      say('cupons: checando agora…');
+      var novos = await sweepCupons(V);
+      if (novos > 0) { var cartas = await sweepCorreio(V); if (cartas > 0 && CFG.baus) sweepBaus(V); }
     } finally { busyR = false; }
   }
 

@@ -914,16 +914,21 @@
     try { st = await V.read('state', uid); } catch (e) {}
     if (st && st.chests) {
       out('baús no servidor: branco ' + (st.chests.branco | 0) + ' azul ' + (st.chests.azul | 0) + ' dourado ' + (st.chests.dourado | 0) + ' vermelho ' + (st.chests.vermelho | 0));
-      var tipos = ['branco', 'azul', 'dourado', 'vermelho'], ti, n, c2, got, guard;
+      var vipM = false; try { vipM = typeof V.vipOn === 'function' && !!V.vipOn(); } catch (e) {}
+      var tipos = ['branco', 'azul', 'dourado', 'vermelho'], ti, n, c2, got, guard, um2, msgM;
       for (ti = 0; ti < tipos.length; ti++) {
-        n = st.chests[tipos[ti]] | 0; guard = 0;
-        while (n > 0 && guard++ < 12) {
-          c2 = Math.min(200, n);
+        n = st.chests[tipos[ti]] | 0; guard = 0; um2 = false;
+        while (n > 0 && guard++ < 400) {
+          c2 = um2 ? 1 : loteBau(vipM, tipos[ti], false, n);
           try {
             var rr = await V.mkCall('chest', { k: tipos[ti], n: c2, key: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
             got = (rr.res || []).length; n -= got;
             if (!got) break;
-          } catch (e) { P('chest ' + tipos[ti] + ': ' + (e && e.message)); break; }
+          } catch (e) {
+            msgM = String(e && e.message || '');
+            if (!um2 && c2 > 1 && /vantagem do VIP|Abrir 10 juntos/.test(msgM)) { um2 = true; continue; }
+            P('chest ' + tipos[ti] + ': ' + msgM); break;
+          }
           await wait(200);
         }
       }
@@ -1453,6 +1458,13 @@
     });
     return n;
   }
+  /* Pós-lançamento o servidor trata "abrir vários de uma vez" como vantagem do VIP: sem VIP só o
+     Baú Branco (fora da masmorra) abre em leva, até 10 por vez; o resto (e a masmorra) é 1 a 1. */
+  function loteBau(vip, k, masm, resta) {
+    if (vip) return Math.min(200, resta);
+    if (k === 'branco' && !masm) return Math.min(10, resta);
+    return 1;
+  }
   /**
    * Caminho validado (userscript "VALOR IDLE auto"): abre pelo servidor com window.__VI.mkCall,
    * que o hook (valor-hook.js) expõe. Lê o state, abre cada tipo em levas de até 200 e depois
@@ -1464,15 +1476,22 @@
     var st = await V.read('state', V.ACCT().user.uid);
     if (!st || !st.chests) { r.baus.aviso = 'sem estado de baús do servidor'; return true; }
     var tipos = ['branco', 'azul', 'dourado', 'vermelho'];
-    var antes = 0, i, k, n, g, c, res, j, e0, got, a, ks, dc = {}, dch;
+    var antes = 0, i, k, n, g, c, res, j, e0, got, a, ks, dc = {}, dch, vipA = false;
+    try { vipA = typeof V.vipOn === 'function' && !!V.vipOn(); } catch (eV) {}
     for (i = 0; i < tipos.length; i++) antes += st.chests[tipos[i]] | 0;
     r.baus.restantes = antes;
     for (i = 0; i < tipos.length; i++) {
-      k = tipos[i]; n = st.chests[k] | 0; g = 0;
-      while (n > 0 && g++ < 8) {
+      k = tipos[i]; n = st.chests[k] | 0; g = 0; var um3 = false;
+      while (n > 0 && g++ < 400) {
         checarParada();
-        c = Math.min(200, n);
-        var rr = await V.mkCall('chest', { k: k, n: c, key: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+        c = um3 ? 1 : loteBau(vipA, k, false, n);
+        var rr;
+        try {
+          rr = await V.mkCall('chest', { k: k, n: c, key: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+        } catch (e) {
+          if (!um3 && c > 1 && /vantagem do VIP|Abrir 10 juntos/.test(String(e && e.message || ''))) { um3 = true; continue; }
+          throw e;
+        }
         res = (rr && rr.res) || []; got = res.length;
         if (!got) { r.baus.parou = 'servidor liberou 0 baú ' + k; break; }
         r.baus.levas += 1; r.baus.abertos += got; n -= got;
@@ -1489,13 +1508,16 @@
     for (i = 0; i < dch.length; i++) { a = dch[i].c + ':' + dch[i].slot; dc[a] = (dc[a] || 0) + 1; }
     ks = Object.keys(dc);
     for (i = 0; i < ks.length; i++) {
-      checarParada();
       a = ks[i].split(':');
-      var rd = await V.mkCall('chest', { k: a[0], slot: a[1], n: dc[ks[i]], key: 'md' + Date.now().toString(36) });
-      res = (rd && rd.res) || [];
-      r.baus.levas += 1; r.baus.abertos += res.length;
-      for (j = 0; j < res.length; j++) { e0 = res[j]; if (e0 && !e0.sold) r.baus.itens += 1; }
-      await wait(220);
+      var restaD = dc[ks[i]], gd = 0;
+      while (restaD > 0 && gd++ < 400) {
+        checarParada();
+        var rd = await V.mkCall('chest', { k: a[0], slot: a[1], n: loteBau(vipA, a[0], true, restaD), key: 'md' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+        res = (rd && rd.res) || []; if (!res.length) break;
+        r.baus.levas += 1; r.baus.abertos += res.length; restaD -= res.length;
+        for (j = 0; j < res.length; j++) { e0 = res[j]; if (e0 && !e0.sold) r.baus.itens += 1; }
+        await wait(220);
+      }
     }
     if (r.baus.abertos > 0) {
       try { await V.mkSync(); } catch (e1) {}

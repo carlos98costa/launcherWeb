@@ -320,6 +320,7 @@ test('com window.__VI abre os baús pela API validada (mkCall chest), sem clicar
   const V = {
     ACCT: () => ({ user: { uid: 'u1' } }),
     S: () => ({ dchests: [{ c: 'cav', slot: 1 }, { c: 'cav', slot: 1 }] }),
+    vipOn: () => true,
     read: async (colecao, uid) => { assert.equal(colecao, 'state'); assert.equal(uid, 'u1'); return servidor; },
     mkCall: async (nome, args) => {
       chamadas.push([nome, args.k, args.n, args.slot]);
@@ -332,13 +333,58 @@ test('com window.__VI abre os baús pela API validada (mkCall chest), sem clicar
   const r = resultadoVazio();
   await api.abrirBaus(r);
   assert.deepEqual(estado.cliques, [], 'não pode clicar na tela quando a API existe');
-  // 450 branco em levas de 200 (200+200+50), 3 azul, 1 vermelho, e 2 de masmorra de uma vez
+  // VIP: 450 branco em levas de 200 (200+200+50), 3 azul, 1 vermelho, e 2 de masmorra de uma vez
   assert.deepEqual(chamadas.map((c) => [c[1], c[2]]), [['branco', 200], ['branco', 200], ['branco', 50], ['azul', 3], ['vermelho', 1], ['cav', 2]]);
   assert.equal(chamadas[5][3], '1');
   assert.equal(r.baus.abertos, 456);
   assert.equal(r.baus.restantes, 0);
   assert.equal(r.baus.parou, '');
   assert.equal(sincronizou, true);
+});
+
+test('sem VIP a API abre o branco em levas de 10 e os outros (e a masmorra) de 1 em 1', async () => {
+  // pós-lançamento o servidor recusa n>1 fora do branco: "Abrir vários baús de uma vez é vantagem do VIP"
+  const chamadas = [];
+  const servidor = { chests: { branco: 23, azul: 2, dourado: 0, vermelho: 1 } };
+  const V = {
+    ACCT: () => ({ user: { uid: 'u1' } }),
+    S: () => ({ dchests: [{ c: 'cav', slot: 1 }, { c: 'cav', slot: 1 }] }),
+    vipOn: () => false,
+    read: async () => servidor,
+    mkCall: async (nome, args) => { chamadas.push([args.k, args.n]); return { res: Array.from({ length: args.n }, () => ({ sold: false, obj: { r: 3 } })) }; },
+    mkSync: async () => {}, renderTop() {}, renderPanel() {},
+  };
+  const { api, estado } = montarJogo({ V });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.deepEqual(estado.cliques, [], 'não clica na tela: a API deu conta');
+  assert.deepEqual(chamadas, [['branco', 10], ['branco', 10], ['branco', 3], ['azul', 1], ['azul', 1], ['vermelho', 1], ['cav', 1], ['cav', 1]]);
+  assert.equal(r.baus.abertos, 28);
+  assert.equal(r.baus.restantes, 0);
+});
+
+test('sem VIP, se o servidor recusar a leva, a API cai para 1 em 1 e termina', async () => {
+  // servidor rejeita qualquer n>1 (como um dia de limite do "Abrir 10" estourado): abre 1 a 1
+  const chamadas = [];
+  const servidor = { chests: { branco: 3, azul: 0, dourado: 0, vermelho: 0 } };
+  const V = {
+    ACCT: () => ({ user: { uid: 'u1' } }),
+    S: () => ({ dchests: [] }),
+    vipOn: () => false,
+    read: async () => servidor,
+    mkCall: async (nome, args) => {
+      if (args.n > 1) throw new Error('Abrir vários baús de uma vez é vantagem do VIP.');
+      chamadas.push([args.k, args.n]);
+      return { res: [{ sold: false, obj: { r: 2 } }] };
+    },
+    mkSync: async () => {}, renderTop() {}, renderPanel() {},
+  };
+  const { api } = montarJogo({ V });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  assert.deepEqual(chamadas, [['branco', 1], ['branco', 1], ['branco', 1]]);
+  assert.equal(r.baus.abertos, 3);
+  assert.equal(r.baus.restantes, 0);
 });
 
 test('se a API falhar, cai para a tela e ainda abre os baús', async () => {
