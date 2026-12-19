@@ -1,12 +1,12 @@
 {
   "name": "game-web-launcher",
-  "version": "1.1.4",
+  "version": "1.1.18",
   "description": "Launcher leve para abrir páginas de jogos em múltiplas contas isoladas",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dev": "electron .",
-    "test": "node auditoria-store.test.js && node historico-store.test.js && node auditoria-itens.test.js && node extensaoExemplo3/valor-coleta-dom.test.js && node extensaoExemplo3/valor-auto.test.js && electron auditoria-painel.test.js",
+    "test": "node auditoria-store.test.js && node historico-store.test.js && node auditoria-itens.test.js && node extensaoExemplo3/valor-coleta-dom.test.js && node extensaoExemplo3/valor-auto.test.js && electron extensaoExemplo3/valor-onboarding.test.js && electron auditoria-painel.test.js",
     "test:store": "node auditoria-store.test.js",
     "test:historico": "node historico-store.test.js",
     "test:itens": "node auditoria-itens.test.js",

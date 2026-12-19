@@ -17,6 +17,7 @@
   var DOM = 'buslink24.com';
   var cfg = { codes: '' };
   (function cupons() {          /* sempre junta os cupons novos aos já salvos, sem perder os que você adicionou */
+    if (Array.isArray(window.__viCupons)) return;
     var def = CUPONS.split(/\s+/).filter(Boolean), salvo = '';
     try { salvo = localStorage.getItem('vi_codes') || ''; } catch (e) {}
     var lista = (salvo || CUPONS).split(/\s+/).filter(Boolean), i;
@@ -68,6 +69,11 @@
     return s.length >= 4 && s.length <= 24 ? s : '';
   }
 
+  function codigosAtivos() {
+    var lista = Array.isArray(window.__viCupons) ? window.__viCupons : cfg.codes.split(/[\s,;]+/);
+    return Array.from(new Set(lista.map(normalizarCupom).filter(Boolean)));
+  }
+
   function classificarCupom(msg) {
     var i;
     for (i = 0; i < CUPOM_REGRAS.length; i++) if (CUPOM_REGRAS[i][1].test(msg)) return CUPOM_REGRAS[i][0];
@@ -96,11 +102,11 @@
     var travadaRede = limiteDeRede();
     if (travadaRede) return { cupons: {}, tentados: 0, novos: 0, aviso: travadaRede, limiteRede: true };
     var feitos = Object.assign({}, jaFeitos || {}), tentados = 0, novos = 0, fechados = 0, i, code, aviso, r;
-    if (!jaAberto) await abrirCorreio();
+    if (!jaAberto && lista.length) await abrirCorreio();
     for (i = 0; i < lista.length; i++) {
       checarParada();
       code = normalizarCupom(lista[i]);
-      if (!code) continue;
+      if (!code || (Array.isArray(window.__viCupons) && codigosAtivos().indexOf(code) < 0)) continue;
       if (cupomFechado(feitos[code])) { fechados += 1; continue; }   // já resolvido nesta conta
       var campo = document.getElementById('postCodeIn');
       var envia = document.querySelector('.m-post [data-act="postCode"]');
@@ -155,7 +161,7 @@
     d.innerHTML = '<div id="viAudBar" style="padding:6px 9px;background:rgba(255,255,255,.05);border-bottom:1px solid #334;cursor:move;user-select:none"><b style="color:#8ff">⠿ Auditor v5 · maratona</b></div>'
       + '<div style="padding:0 9px">'
       + '<div style="color:#889;margin:3px 0">cupons (um por linha)</div>'
-      + '<textarea id="viAudCodes" style="width:100%;height:50px;background:#141a26;color:#fff;border:1px solid #456;font:10px monospace">' + (cfg.codes || '').replace(/</g, '&lt;') + '</textarea>'
+      + '<textarea id="viAudCodes"' + (Array.isArray(window.__viCupons) ? ' readonly title="Edite a lista no painel do launcher"' : '') + ' style="width:100%;height:50px;background:#141a26;color:#fff;border:1px solid #456;font:10px monospace">' + codigosAtivos().join('\n') + '</textarea>'
       + '<div style="margin:4px 0">contas por maratona: <b>4</b>'
       + ' intervalo <input id="viAudGap" type="number" value="' + L.gap + '" style="width:44px;background:#1b2030;color:#fff;border:1px solid #456">s</div>'
       + '<div style="margin:4px 0"><button id="viAudGo">Resgatar + avaliar (conta atual)</button></div>'
@@ -226,7 +232,7 @@
   }
   function lerUI() {
     var t = document.getElementById('viAudCodes'), n = document.getElementById('viAudN'), g = document.getElementById('viAudGap');
-    if (t) { cfg.codes = t.value; try { localStorage.setItem('vi_codes', cfg.codes); } catch (e) {} }
+    if (t && !Array.isArray(window.__viCupons)) { cfg.codes = t.value; try { localStorage.setItem('vi_codes', cfg.codes); } catch (e) {} }
     L.n = 4;
     if (g) L.gap = Math.max(5, Math.min(600, parseInt(g.value, 10) || 15));
   }
@@ -898,12 +904,10 @@
     for (g = 0; g < so.length; g++) { try { await V.mkCall('social', { k: so[g] }); } catch (e) { P('social ' + so[g] + ': ' + (e && e.message)); } await wait(400); }
     try { await V.mkCall('login', {}); } catch (e) {}
     var antes = cuponsDoRegistro(emailConta);
-    var pendentes = (cfg.codes || '').split(/\s+/).filter(Boolean).filter(function (c) {
-      var n = normalizarCupom(c);
-      return n && !cupomFechado(antes[n]);
-    });
-    out('cupons: ' + pendentes.length + ' a tentar (de ' + (cfg.codes || '').split(/\s+/).filter(Boolean).length + ' conhecidos)');
-    var cupons = await resgatarCupons(V, pendentes, antes);
+    var ativos = codigosAtivos();
+    var pendentes = ativos.filter(function (c) { return !cupomFechado(antes[c]); });
+    out('cupons: ' + pendentes.length + ' a tentar (de ' + ativos.length + ' conhecidos)');
+    var cupons = await resgatarCupons(pendentes, antes, false);
     cupons = cupons.cupons;
 
     await pegarCorreio(V);
@@ -1739,8 +1743,10 @@
      * "Auditar selecionadas" e antes de fechar a aba. Não depende de API do jogo
      * (o jogo não expõe nenhuma) nem da interface estar aberta.
      */
-    auditarAgora: async function (uidPedido) {
-      limparParada();                            // um "parar" antigo não pode abortar esta leitura
+    auditarAgora: async function (uidPedido, opcoes) {
+      // aoVivo: leitura periódica do launcher — só lê; não mexe no "parar" nem escreve no log da aba
+      var aoVivo = !!(opcoes && opcoes.aoVivo);
+      if (!aoVivo) limparParada();               // um "parar" antigo não pode abortar esta leitura
       var travada = limiteDeRede();
       if (travada) return { erro: travada, limiteRede: true, status: 'limite de rede' };
       var ficha = null;
@@ -1776,7 +1782,7 @@
       /* o save não guarda e-mail; o nome vem quando existe. Quem grava é o launcher
          (o registro local do auditor depende do e-mail, que aqui não temos). */
       var nome = ficha.nome || '';
-      if (typeof out === 'function') {
+      if (!aoVivo && typeof out === 'function') {
         out('save lido: ' + ficha.heroisTotal + ' herói(s), ' + ficha.itensInventario + ' item(ns) · '
           + ficha.contagens.supremos.total + ' supremo(s) e ' + ficha.contagens.miticos.total + ' mítico(s)');
       }
@@ -1800,8 +1806,7 @@
         jaFeitos = entrada.jaFeitos || {};
         email = String(entrada.email || '');
       }
-      var texto = Array.isArray(lista) ? lista.join(' ') : String(lista || cfg.codes || '');
-      var codes = texto.split(/[\s,;]+/).filter(Boolean);
+      var codes = Array.isArray(lista) ? lista : lista ? String(lista).split(/[\s,;]+/).filter(Boolean) : codigosAtivos();
       if (!codes.length) return { erro: 'nenhum cupom informado' };
 
       if (!Object.keys(jaFeitos).length) jaFeitos = cuponsDoRegistro(email);

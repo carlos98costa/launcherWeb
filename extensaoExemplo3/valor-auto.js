@@ -1,7 +1,7 @@
 /* VALOR IDLE auto (baús + ovos + equipar + limpar inventário) — lógica do userscript validado (seções 2-6),
    com um interruptor por função em cada aba. O hook que cria window.__VI fica em valor-hook.js.
    Interruptores (gravados no localStorage da própria conta/aba):
-     baus · equiparItens · equiparEquipe · ovos · … · limpar/reciclar (+ limparAte/reciclarAte = raridade, padrão Épico) */
+     baus · equiparItens · equiparEquipe · ovos · … · limpar/reciclar (+ limparAte/reciclarAte = raridade, padrão Incomum) */
 (function () {
   'use strict';
   if (window.__viAutoInstalado) return;
@@ -10,9 +10,9 @@
   /* ---------- config (do validado + interruptores) ---------- */
   var CHAVE = 'vi-auto-interruptores';
   var KEYS = ['baus', 'ovos', 'incubadora', 'diario', 'correio', 'cupons', 'equiparItens', 'equiparEquipe', 'limpar', 'reciclar'];
-  /* raridades do jogo (RAR): 0 Comum … 6 Supremo. limparAte / reciclarAte = dessa raridade para baixo (padrão Épico) */
+  /* raridades do jogo (RAR): 0 Comum … 6 Supremo. limparAte / reciclarAte = dessa raridade para baixo (padrão Incomum) */
   var RARIDADES = ['Comum', 'Incomum', 'Raro', 'Épico', 'Lendário', 'Mítico', 'Supremo'];
-  var CFG = { baus: true, ovos: true, incubadora: true, diario: true, correio: true, cupons: true, equiparItens: true, equiparEquipe: true, limpar: true, limparAte: 3, reciclar: true, reciclarAte: 3, cicloMs: 30000, ovoMs: 60000, rotinaMs: 300000, limparMs: 60000, limparPausaMs: 600000, gapMs: 220, maxPorCiclo: 400, acelerador: false, off: false };
+  var CFG = { baus: true, ovos: true, incubadora: true, diario: true, correio: true, cupons: true, equiparItens: true, equiparEquipe: true, limpar: true, limparAte: 1, reciclar: true, reciclarAte: 1, cicloMs: 30000, ovoMs: 60000, rotinaMs: 300000, limparMs: 60000, limparPausaMs: 600000, gapMs: 220, maxPorCiclo: 400, acelerador: false, off: false };
   try {
     var salvo = JSON.parse(localStorage.getItem(CHAVE) || 'null');
     if (salvo && typeof salvo === 'object') {
@@ -24,6 +24,10 @@
     }
   } catch (e) {}
   window.__AUTO = CFG;
+  // a auditoria do launcher espera isto ficar falso antes de ler a conta e fechar a aba
+  window.__viAutoOcupado = function () {
+    return !!(busyB || busyO || busyR || (LIMPEZAS.limpar && LIMPEZAS.limpar.busy) || (LIMPEZAS.reciclar && LIMPEZAS.reciclar.busy));
+  };
   function gravar() {
     var o = { v: 2 };
     KEYS.forEach(function (k) { o[k] = CFG[k]; });
@@ -41,8 +45,17 @@
     box.id = 'viAutoPainel';
     box.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:99999;background:rgba(0,0,0,.78);color:#8f8;font:11px/1.35 monospace;padding:6px 8px;border-radius:6px;max-width:300px';
     var titulo = document.createElement('div');
-    titulo.textContent = 'VI auto';
+    titulo.textContent = '⠿ VI auto';
+    titulo.title = 'arraste para mover · clique em ▾ para minimizar';
+    titulo.style.cssText = 'cursor:move;user-select:none';
+    var mini = document.createElement('button');
+    mini.type = 'button';
+    mini.style.cssText = 'float:right;margin-left:8px;background:none;border:0;color:#8f8;font:inherit;cursor:pointer;padding:0';
+    titulo.appendChild(mini);
     box.appendChild(titulo);
+    var corpo = document.createElement('div');
+    box.appendChild(corpo);
+    moverEMinimizar(box, titulo, mini, corpo);
     ROTULOS.forEach(function (par) {
       var rot = document.createElement('label');
       rot.style.cssText = 'display:block;cursor:pointer';
@@ -62,12 +75,41 @@
       rot.appendChild(cx);
       rot.appendChild(document.createTextNode(par[1]));
       if (LIMPEZAS[par[0]]) rot.appendChild(seletorRaridade(par[0]));
-      box.appendChild(rot);
+      corpo.appendChild(rot);
     });
     logEl = document.createElement('div');
     logEl.style.cssText = 'margin-top:4px;white-space:pre-wrap;color:#6c6;pointer-events:none';
-    box.appendChild(logEl);
+    corpo.appendChild(logEl);
     document.body.appendChild(box);
+  }
+  /* painel arrastável pelo título e minimizável; posição e estado ficam salvos na aba */
+  function moverEMinimizar(box, barra, botao, corpo) {
+    var CHAVE = 'vi-auto-painel', st = {};
+    try { st = JSON.parse(localStorage.getItem(CHAVE) || '{}') || {}; } catch (e) {}
+    function salvar() { try { localStorage.setItem(CHAVE, JSON.stringify(st)); } catch (e) {} }
+    function aplicar() {
+      corpo.style.display = st.min ? 'none' : '';
+      botao.textContent = st.min ? '▸' : '▾';
+      botao.title = st.min ? 'mostrar' : 'minimizar';
+      if (typeof st.x === 'number' && typeof st.y === 'number') {
+        box.style.left = Math.max(0, st.x) + 'px'; box.style.top = Math.max(0, st.y) + 'px'; box.style.bottom = 'auto';
+      }
+    }
+    aplicar();
+    botao.addEventListener('click', function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); st.min = !st.min; salvar(); aplicar(); });
+    barra.addEventListener('pointerdown', function (ev) {
+      if (ev.target === botao || ev.button > 0 || !box.getBoundingClientRect) return;
+      var r = box.getBoundingClientRect(), dx = ev.clientX - r.left, dy = ev.clientY - r.top;
+      function mover(e) {
+        st.x = Math.min(Math.max(0, e.clientX - dx), (window.innerWidth || 9999) - 40);
+        st.y = Math.min(Math.max(0, e.clientY - dy), (window.innerHeight || 9999) - 20);
+        aplicar();
+      }
+      function soltar() { document.removeEventListener('pointermove', mover); document.removeEventListener('pointerup', soltar); salvar(); }
+      document.addEventListener('pointermove', mover);
+      document.addEventListener('pointerup', soltar);
+      if (ev.preventDefault) ev.preventDefault();
+    });
   }
   /* "limpar inventário até [Épico]" / "reciclar heróis duplicados até [Épico]":
      a raridade escolhida e todas abaixo dela entram na limpeza */
@@ -335,13 +377,20 @@
   var busyR = false, socialTentado = false, avisouDiario = {}, avisouPost = false;
   var CUPONS_PADRAO = ['BETA2ON', 'VALOR2MIL', 'ISATEAMO', 'BETALINDO', 'VALOR', 'BETACHINA', 'BETASABADO', 'BETALEGAL', 'BETA3K'];
   function listaCupons() {
-    var salvo = '';
-    try { salvo = localStorage.getItem('vi_codes') || ''; } catch (e) {}
-    var lista = salvo.split(/\s+/).filter(Boolean), i;
-    for (i = 0; i < CUPONS_PADRAO.length; i++) if (lista.indexOf(CUPONS_PADRAO[i]) < 0) lista.push(CUPONS_PADRAO[i]);
+    var salvo = '', lista = [], i, c;
+    var fontes = window.__viCupons;
+    if (!Array.isArray(fontes)) {
+      try { salvo = localStorage.getItem('vi_codes') || ''; } catch (e) {}
+      fontes = salvo.split(/\s+/).concat(CUPONS_PADRAO);
+    }
+    for (i = 0; i < fontes.length; i++) {
+      c = String(fontes[i] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (c.length >= 4 && c.length <= 24 && lista.indexOf(c) < 0) lista.push(c);
+    }
     return lista;
   }
-  function chaveCupons(V) { return 'vi-auto-cupons:' + (V.ACCT().user && V.ACCT().user.uid); }
+  // v2: a v1 gravava "ok" para qualquer resposta (o servidor recusa com {bad} sem lançar erro) — descarta esses registros
+  function chaveCupons(V) { return 'vi-auto-cupons2:' + (V.ACCT().user && V.ACCT().user.uid); }
   function lerFeitos(V) { try { return JSON.parse(localStorage.getItem(chaveCupons(V)) || '{}') || {}; } catch (e) { return {}; } }
   function gravarFeitos(V, f) { try { localStorage.setItem(chaveCupons(V), JSON.stringify(f)); } catch (e) {} }
 
@@ -387,15 +436,21 @@
     var lista = listaCupons(), feitos = lerFeitos(V), novos = 0, i, cod;
     for (i = 0; i < lista.length; i++) {
       cod = lista[i];
-      if (feitos[cod]) continue;
+      if (feitos[cod] || (Array.isArray(window.__viCupons) && listaCupons().indexOf(cod) < 0)) continue;
+      // o servidor (op "code") responde a recusa como {bad:'...'} SEM lançar erro: só {ok} é resgate de verdade
+      var msg = '';
       try {
-        await V.mkCall('code', { code: cod });
+        var r = await V.mkCall('code', { code: cod });
+        msg = r && r.bad ? String(r.bad) : (r && r.ok ? '' : 'sem resposta do jogo');
+      } catch (e) { msg = String((e && e.message) || e); }
+      if (!msg) {
         feitos[cod] = { r: 'ok', em: Date.now() }; novos++; say('cupom ' + cod + ': resgatado');
-      } catch (e) {
-        var msg = String((e && e.message) || e);
-        // bloqueio temporário ("Muitos códigos errados. Espere 1 hora"): para tudo e tenta depois
-        if (/espere|muitos c[oó]digos|tente de novo|rede|timeout/i.test(msg)) { say('cupons: ' + msg.slice(0, 50)); break; }
-        feitos[cod] = { r: 'final', msg: msg.slice(0, 80), em: Date.now() };   // já usado / vencido / inválido
+      } else if (/espere|muitos c[oó]digos|tente de novo|rede|timeout|sem resposta/i.test(msg)) {
+        // bloqueio temporário ("Muitos códigos errados. Espere 1 hora") ou falha: para e tenta na próxima rodada
+        say('cupons: ' + msg.slice(0, 50)); break;
+      } else {
+        feitos[cod] = { r: 'final', msg: msg.slice(0, 80), em: Date.now() };   // já usado / vencido / inválido / esgotado
+        say('cupom ' + cod + ': ' + msg.slice(0, 40));
       }
       gravarFeitos(V, feitos);
       await wait(600);

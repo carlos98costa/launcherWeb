@@ -315,6 +315,18 @@ assert.strictEqual(classificarResgate('Deu ruim no servidor'), 'erro');
   assert.strictEqual(mapa2.cupons.BEMVINDOVLAD.r, 'ok');
   assert.strictEqual(mapa2.novos, 1);
   assert.strictEqual(mapa2.fechados, 1);
+  digitados.length = 0;
+  window.__viCupons = ['BEMVINDOVLAD'];
+  try {
+    const restrito = await resgatarCupons(['BETA3K', 'BEMVINDOVLAD'], {});
+    assert.deepStrictEqual(digitados, ['BEMVINDOVLAD'], 'a auditoria ignora códigos removidos no launcher');
+    assert.strictEqual(restrito.tentados, 1);
+    window.__viCupons = [];
+    const vazio = await resgatarCupons(['VALOR'], {});
+    assert.strictEqual(vazio.tentados, 0, 'a lista vazia não reativa códigos antigos');
+  } finally {
+    delete window.__viCupons;
+  }
   console.log('cupons por conta:', JSON.stringify(mapa.cupons));
   console.log('OK: cupons resgatados pela tela do Correio (aviso do jogo classificado), curtos ignorados e os já resgatados pulados');
 })();

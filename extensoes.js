@@ -161,14 +161,22 @@ function getSampleToolsBundle() {
   const earlyParts = [];
   if (visibilityFix) earlyParts.push(visibilityFix);
   if (wantPiw && scriptRawCache.early) earlyParts.push(scriptRawCache.early);
+  const cupons = Array.isArray(cfg.cupons) ? cfg.cupons : [
+    'BETA2ON', 'VALOR2MIL', 'ISATEAMO', 'BETALINDO', 'VALOR',
+    'BETACHINA', 'BETASABADO', 'BETALEGAL', 'BETA3K', 'BEMVINDOVLAD',
+  ];
+  const configCupons = `window.__viCupons=${JSON.stringify(cupons)};\n`;
 
   return {
     earlyCode: earlyParts.length ? earlyParts.join('\n') : null,
     lateCode: wantDex ? scriptRawCache.late : null,
     reopenCode: scriptRawCache.reopen,
-    viAuditCode: cfg.viAuditEnabled !== false ? scriptRawCache.viAudit : null,
+    viAuditCode: cfg.viAuditEnabled !== false && scriptRawCache.viAudit ? configCupons + scriptRawCache.viAudit : null,
     viHookCode: cfg.viAuditEnabled !== false ? scriptRawCache.viHook : null,
-    viAutoCode: cfg.viAuditEnabled !== false ? scriptRawCache.viAuto : null,
+    viAutoCode:
+      cfg.viAuditEnabled !== false && scriptRawCache.viAuto
+        ? configCupons + scriptRawCache.viAuto
+        : null,
     piwQolEnabled: wantPiw,
     justPokedexEnabled: wantDex,
     viAuditEnabled: cfg.viAuditEnabled !== false,

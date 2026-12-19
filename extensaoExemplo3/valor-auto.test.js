@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelho: 0 }, ovoPronto = false, ec = 0, inc: incIni = [], eg = 0, incMax = null, cartas = [], cupons = {}, codesSalvos = null, itens = [], herois = [], party = [], pvp = {}, vendaRecusada = false, bauDaItem = false } = {}) {
+function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelho: 0 }, ovoPronto = false, ec = 0, inc: incIni = [], eg = 0, incMax = null, cartas = [], cupons = {}, codesSalvos = null, viCupons = null, itens = [], herois = [], party = [], pvp = {}, vendaRecusada = false, bauDaItem = false } = {}) {
   let bandeja = ec, ovosRaros = eg;
   const inc = incIni.map((x) => ({ ...x }));
   const maxInc = incMax == null ? incIni.length : incMax;
@@ -47,7 +47,7 @@ function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelh
       log.outros.push(n + (a && a.k ? ':' + a.k : '') + (a && a.code ? ':' + a.code : '') + (a && a.id != null ? ':' + a.id : ''));
       if (n === 'post') return { post: caixa.map((c) => ({ ...c })) };
       if (n === 'postGet') { const c = caixa.find((x) => x.id === a.id); if (c) c.got = true; return {}; }
-      if (n === 'code') { const r = cupons[a.code] || 'ok'; if (r !== 'ok') throw new Error(r); return {}; }
+      if (n === 'code') { const r = cupons[a.code] || 'ok'; return r === 'ok' ? { ok: true, id: 'p1', code: a.code } : { bad: r }; } // igual ao servidor: recusa vem em {bad}, sem lançar
       return {};
     },
     rkCall: async (n, a) => {
@@ -71,7 +71,7 @@ function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelh
     },
   };
   const ctx = {
-    window: { __VI: V },
+    window: viCupons ? { __VI: V, __viCupons: viCupons } : { __VI: V },
     document: doc,
     localStorage: { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = v; } },
     console: { log() {} },
@@ -80,9 +80,10 @@ function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelh
     setInterval: (fn, ms) => { log.intervalos.push({ fn, ms }); return 0; },
   };
   vm.runInNewContext(fs.readFileSync(__dirname + '/valor-auto.js', 'utf8'), ctx);
-  const checks = () => (body.children[0] ? body.children[0].children : []).flatMap((c) => c.children || []).filter((c) => c['data-vi-auto']);
-  const seletor = (k = 'limpar') => (body.children[0] ? body.children[0].children : []).flatMap((c) => c.children || []).find((c) => c['data-vi-auto-ate'] === k);
-  return { cfg: ctx.window.__AUTO, log, mem, checks, body, estado, seletor };
+  const todos = (n) => (n.children || []).flatMap((c) => [c, ...todos(c)]);
+  const checks = () => todos(body).filter((c) => c['data-vi-auto']);
+  const seletor = (k = 'limpar') => todos(body).find((c) => c['data-vi-auto-ate'] === k);
+  return { cfg: ctx.window.__AUTO, log, mem, checks, body, estado, seletor, window: ctx.window };
 }
 const pausa = () => new Promise((z) => setTimeout(z, 40));
 const varrerBaus = async (t) => { t.log.intervalos.find((x) => x.ms === 30000).fn(); await pausa(); };
@@ -236,7 +237,7 @@ test('cupons: desligados não resgatam; ligados resgatam cada código uma vez po
   const codes = t.log.outros.filter((x) => x.startsWith('code')).map((x) => x.split(':')[1]);
   assert.ok(codes.includes('NOVO1') && codes.includes('BETA2ON'), 'junta os códigos salvos aos padrão');
   assert.equal(new Set(codes).size, codes.length, 'cada código só uma vez');
-  const feitos = JSON.parse(t.mem['vi-auto-cupons:u1']);
+  const feitos = JSON.parse(t.mem['vi-auto-cupons2:u1']);
   assert.equal(feitos.NOVO1.r, 'ok');
   assert.equal(feitos.VALOR.r, 'final', 'resposta final do jogo fica guardada');
   // uma segunda passada não repete nenhum código
@@ -248,11 +249,44 @@ test('cupons: desligados não resgatam; ligados resgatam cada código uma vez po
 });
 
 test('cupons: bloqueio "Espere 1 hora" interrompe a rodada e não marca o código como feito', async () => {
-  const t = montar({ salvo: { ...TODOS_OFF, cupons: true }, codesSalvos: 'AAA BBB', cupons: { AAA: 'Muitos códigos errados. Espere 1 hora…' } });
+  const t = montar({ salvo: { ...TODOS_OFF, cupons: true }, codesSalvos: 'AAAA BBBB', cupons: { AAAA: 'Muitos códigos errados. Espere 1 hora…' } });
   await rotina();
   const codes = t.log.outros.filter((x) => x.startsWith('code')).map((x) => x.split(':')[1]);
-  assert.deepEqual(codes, ['AAA'], 'parou no primeiro bloqueio');
-  assert.equal((JSON.parse(t.mem['vi-auto-cupons:u1'] || '{}')).AAA, undefined);
+  assert.deepEqual(codes, ['AAAA'], 'parou no primeiro bloqueio');
+  assert.equal((JSON.parse(t.mem['vi-auto-cupons2:u1'] || '{}')).AAAA, undefined);
+});
+
+test('cupons: só usa a lista do launcher e recusa do servidor não vira resgate', async () => {
+  const t = montar({ salvo: { ...TODOS_OFF, cupons: true }, viCupons: ['valorlancou', 'TCK5'], codesSalvos: 'CUPOMANTIGO', cupons: { TCK5: 'Você já usou esse código.' } });
+  await rotina();
+  const codes = t.log.outros.filter((x) => x.startsWith('code')).map((x) => x.split(':')[1]);
+  assert.deepEqual(codes, ['VALORLANCOU', 'TCK5']);
+  const feitos = JSON.parse(t.mem['vi-auto-cupons2:u1']);
+  assert.equal(feitos.VALORLANCOU.r, 'ok');
+  assert.equal(feitos.TCK5.r, 'final', 'já usado não conta como resgatado');
+});
+
+test('cupons: lista vazia e remoção durante a rodada impedem novas tentativas', async () => {
+  const t = montar({ salvo: { ...TODOS_OFF, cupons: true }, viCupons: [], codesSalvos: 'CUPOMANTIGO' });
+  await rotina();
+  assert.deepEqual(t.log.outros.filter((x) => x.startsWith('code')), []);
+  t.window.__viCupons = ['PRIMEIRO', 'REMOVIDO'];
+  const mkCall = t.window.__VI.mkCall;
+  t.window.__VI.mkCall = async (op, args) => {
+    if (op === 'code') t.window.__viCupons = ['PRIMEIRO'];
+    return mkCall(op, args);
+  };
+  t.log.intervalos.find((x) => x.ms === 300000).fn();
+  await rotina();
+  assert.deepEqual(t.log.outros.filter((x) => x.startsWith('code')), ['code:PRIMEIRO']);
+});
+
+test('cupons: bloqueio vindo em {bad} também para a rodada e deixa o resto pendente', async () => {
+  const t = montar({ salvo: { ...TODOS_OFF, cupons: true }, viCupons: ['NOVO1', 'NOVO2'], cupons: { NOVO1: 'Muitos códigos errados. Espere 1 hora para tentar de novo.' } });
+  await rotina();
+  const codes = t.log.outros.filter((x) => x.startsWith('code')).map((x) => x.split(':')[1]);
+  assert.deepEqual(codes, ['NOVO1']);
+  assert.deepEqual(JSON.parse(t.mem['vi-auto-cupons2:u1'] || '{}'), {}, 'nada marcado: tenta tudo de novo depois');
 });
 
 test('os interruptores novos também gravam e voltam ao reabrir', async () => {
@@ -273,16 +307,16 @@ const ITENS = [
 ];
 const limparAgora = async (t) => { t.log.intervalos.find((x) => x.ms === 60000).fn(); await pausa(); await new Promise((z) => setTimeout(z, 1600)); };
 
-test('limpar: nasce ligado em Épico e o seletor mostra Épico', () => {
+test('limpar: nasce ligado em Incomum e o seletor mostra Incomum', () => {
   const t = montar();
   assert.equal(t.cfg.limpar, true);
-  assert.equal(t.cfg.limparAte, 3);
-  assert.equal(t.seletor().value, '3');
+  assert.equal(t.cfg.limparAte, 1);
+  assert.equal(t.seletor().value, '1');
   assert.deepEqual(t.seletor().children.map((o) => o.textContent), ['Comum', 'Incomum', 'Raro', 'Épico', 'Lendário', 'Mítico', 'Supremo']);
 });
 
 test('limpar: vende Épico para baixo pela venda do jogo e conserva o resto', async () => {
-  const t = montar({ salvo: { ...TODOS_OFF }, itens: ITENS });
+  const t = montar({ salvo: { ...TODOS_OFF, limparAte: 3 }, itens: ITENS });
   await limparAgora(t);
   assert.deepEqual(t.log.vendas, [{ lim: 3, ids: [1, 2, 3] }]);
   assert.deepEqual(t.estado.items.map((x) => x.id), [4, 5, 6, 7, 8, 9]);
@@ -308,7 +342,7 @@ test('limpar: nada a vender não aciona o jogo; desligado também não', async (
 });
 
 test('limpar: se o jogo recusar a venda, pausa em vez de insistir a cada ciclo', async () => {
-  const t = montar({ salvo: { ...TODOS_OFF }, itens: ITENS, vendaRecusada: true });
+  const t = montar({ salvo: { ...TODOS_OFF, limparAte: 3 }, itens: ITENS, vendaRecusada: true });
   await limparAgora(t);
   await limparAgora(t);
   assert.equal(t.log.vendas.length, 1, 'tentou uma vez e pausou');
@@ -316,7 +350,7 @@ test('limpar: se o jogo recusar a venda, pausa em vez de insistir a cada ciclo',
 
 test('limpar: depois de abrir baús, equipa e em seguida vende o que caiu', async () => {
   // inventário começa sem nada vendável; o baú traz 3 itens Raros
-  const t = montar({ itens: [{ id: 4, r: 4 }], bauDaItem: true });
+  const t = montar({ salvo: { limparAte: 3 }, itens: [{ id: 4, r: 4 }], bauDaItem: true });
   await new Promise((z) => setTimeout(z, 1800));
   assert.deepEqual(t.log.cliques, ['bestTeam', 'bestItems', 'venda'], 'equipa antes de vender');
   assert.deepEqual(t.log.vendas.map((v) => v.ids), [[100, 101, 102]]);
@@ -334,13 +368,13 @@ const HEROIS = [
   H(14, 12, 2), H(15, 12, 2, { b: [1, 1, 1, 1, 1, 1] }), // 15 na defesa do PvP → fica
   H(16, 13, 4),                                           // único, sem duplicata
 ];
-const OFF_MENOS_RECICLA = { ...TODOS_OFF, limpar: false, reciclar: true };
+const OFF_MENOS_RECICLA = { ...TODOS_OFF, limpar: false, reciclar: true, reciclarAte: 3 };
 
-test('reciclar: nasce ligado em Épico e o seletor próprio mostra Épico', () => {
+test('reciclar: nasce ligado em Incomum e o seletor próprio mostra Incomum', () => {
   const t = montar();
   assert.equal(t.cfg.reciclar, true);
-  assert.equal(t.cfg.reciclarAte, 3);
-  assert.equal(t.seletor('reciclar').value, '3');
+  assert.equal(t.cfg.reciclarAte, 1);
+  assert.equal(t.seletor('reciclar').value, '1');
 });
 
 test('reciclar: só duplicatas até Épico; a melhor cópia, em uso e bloqueados ficam', async () => {
@@ -357,7 +391,7 @@ test('reciclar: trocar para Raro grava e passa a valer, separado do filtro de it
   sel.value = '2'; sel.onchange();
   const salvo = JSON.parse(t.mem['vi-auto-interruptores']);
   assert.equal(salvo.reciclarAte, 2);
-  assert.equal(salvo.limparAte, 3, 'o filtro de itens não mexe');
+  assert.equal(salvo.limparAte, 1, 'o filtro de itens não mexe');
   await limparAgora(t);
   assert.deepEqual(t.log.reciclas.map((r) => r.lim), [2]);
   assert.ok(!t.log.reciclas[0].ids.includes(5), 'o Épico duplicado agora fica');

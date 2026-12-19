@@ -1,6 +1,12 @@
 const POPOUT_ACCOUNT_ID = Number(new URLSearchParams(location.search).get('account')) || 0;
 const IS_POPOUT = document.body.classList.contains('is-popout') || POPOUT_ACCOUNT_ID > 0;
 
+// UA de Chrome normal: o UA padrão do Electron contém "Electron"/nome do app, e o reCAPTCHA
+// Enterprise do Firebase App Check (Valor Idle) o rejeita com 403, travando o login ("Não deu para
+// carregar seu progresso"/"escolha seu nick"). Com UA de Chrome o App Check passa e a conta entra.
+const CHROME_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+
 const gridEl = document.getElementById('grid');
 const urlInput = document.getElementById('urlInput');
 const btnEnterAll = document.getElementById('btnEnterAll');
@@ -939,6 +945,13 @@ async function openAccountPopout(accountId) {
   return ok;
 }
 
+// Partição da conta conforme a geração de sessão (persist:s<gen>-account-<id>). Trocar a geração
+// (em "Limpar sessões") dá a cada conta uma partição nova e limpa, sem o throttle do App Check.
+function partitionFor(accountId) {
+  const gen = Number(config.sessionGen) || 0;
+  return gen > 0 ? `persist:s${gen}-account-${accountId}` : `persist:account-${accountId}`;
+}
+
 function createPane(accountId, options = {}) {
   const isPopout = !!(options.isPopout || IS_POPOUT);
   const pane = document.createElement('section');
@@ -1047,8 +1060,9 @@ function createPane(accountId, options = {}) {
   empty.textContent = 'Cole a URL acima e clique em Iniciar';
 
   const webview = document.createElement('webview');
-  webview.setAttribute('partition', `persist:account-${accountId}`);
+  webview.setAttribute('partition', partitionFor(accountId));
   webview.setAttribute('allowpopups', '');
+  webview.setAttribute('useragent', CHROME_UA);   // sem "Electron" no UA: o App Check (reCAPTCHA) do jogo não bloqueia
   webview.style.display = 'none';
   webview.setAttribute(
     'webpreferences',
@@ -1124,12 +1138,17 @@ function createPane(accountId, options = {}) {
   webview.addEventListener('dom-ready', () => {
     applyZoomToWebview(getZoomFactor(accountId));
     void injectSampleTools(webview);
-    // painel de auditoria: se esta conta foi aberta por lá, preenche o login
-    window.__viAudit?.webviewPronta?.(webview);
   });
 
   webview.addEventListener('did-finish-load', () => {
+    // Igual ao Ctrl+Shift+R: o 1º load do jogo em cada abertura recarrega ignorando cache (a versão velha em cache quebra o login)
+    if (!pane._hardFeito && /valoridle\.com\.br/i.test(webview.getURL() || '')) {
+      pane._hardFeito = true;
+      webview.reloadIgnoringCache();
+      return; // login/scripts entram no did-finish-load do reload
+    }
     void injectSampleTools(webview);
+    window.__viAudit?.webviewPronta?.(webview);   // preenche depois do reload inicial do jogo
   });
 
   const updateMarker = () => {
@@ -1311,6 +1330,7 @@ function createPane(accountId, options = {}) {
 
     paneUrlInput.value = url;
     await saveAccountUrl(accountId, url);
+    pane._hardFeito = false;
     webview.src = url;
     showWebview();
     return true;
@@ -1447,7 +1467,7 @@ function rebuildGrid(accountIdsOrCount) {
   syncGrid(accountIdsOrCount);
 }
 
-function enterAll() {
+async function enterAll() {
   const url = normalizeUrl(urlInput.value);
   if (!url) {
     urlInput.focus();
@@ -1456,8 +1476,10 @@ function enterAll() {
 
   urlInput.value = url;
 
+  const ehJogo = /(^|\.)valoridle\.com\.br/i.test(url);
   const accountUrls = { ...(config.accountUrls || {}) };
-  gridEl.querySelectorAll('.pane').forEach((pane) => {
+  const panes = [...gridEl.querySelectorAll('.pane')];
+  await Promise.all(panes.map(async (pane) => {
     const id = Number(pane.dataset.account);
     if (id > 0) accountUrls[String(id)] = url;
     if (pane._urlInput) pane._urlInput.value = url;
@@ -1468,9 +1490,19 @@ function enterAll() {
       return;
     }
 
-    if (pane._webview) pane._webview.src = url;
+    if (!pane._webview) return;
+
+    // Jogo + login salvo: limpa a sessão (a do beta morreu) e loga de novo com os dados da conta.
+    const creds = ehJogo && id > 0 ? window.__viAudit?.loginDaAba?.(id) : null;
+    if (creds) {
+      try { await window.launcher.clearAccount(id); } catch (_) {}
+      pane._pendingLogin = creds;
+    }
+
+    pane._hardFeito = false;
+    pane._webview.src = url;
     pane._showWebview?.();
-  });
+  }));
 
   window.launcher.setConfig({ lastUrl: url, accountUrls }).then((next) => {
     config = next;
@@ -1565,7 +1597,7 @@ function refreshAll() {
 
 async function clearAllSessions() {
   const ok = confirm(
-    'Limpar cookies e cache de todas as contas?\nVocê precisará fazer login de novo em cada uma.'
+    'Limpar TODAS as contas e começar com sessões novas?\nCada conta abrirá numa sessão limpa e você fará login de novo.'
   );
   if (!ok) return;
 
@@ -1582,6 +1614,9 @@ async function clearAllSessions() {
   });
 
   await window.launcher.clearAll(config.accountCount);
+  // nova geração de sessão: as próximas abas usam partições novas e limpas (sem o throttle do App Check)
+  config = await window.launcher.setConfig({ sessionGen: (Number(config.sessionGen) || 1) + 1 });
+  rebuildGrid(getOpenAccounts());
 }
 
 function openSettings() {

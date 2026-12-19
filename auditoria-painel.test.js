@@ -355,6 +355,7 @@ async function principal() {
   checar('painel acompanha a maratona da aba em foco', /parada \(0\/4\)/.test(statusMaratona), statusMaratona);
   checar('aba do launcher recebeu o auditor do bundle', (await rodar("document.querySelector('#grid webview').executeJavaScript('typeof window.__viAuditor', true)")) === 'object');
 
+
   aba.destroy();
   servidor.close();
 
@@ -406,6 +407,32 @@ async function principal() {
   /* ---- play / parar por conta ---- */
 
   await rodar("(()=>{const b=document.getElementById('auditSearch');b.value='';b.dispatchEvent(new Event('input'));return true})()");
+  const ordemDoLogin = await rodar(`(() => {
+    const pane = window.__viGrade.panePorId(1);
+    const webview = pane._webview;
+    const ordem = [];
+    const getURL = webview.getURL;
+    const reloadIgnoringCache = webview.reloadIgnoringCache;
+    const webviewPronta = window.__viAudit.webviewPronta;
+    const hardFeito = pane._hardFeito;
+    try {
+      pane._hardFeito = false;
+      webview.getURL = () => 'https://valoridle.com.br/';
+      webview.reloadIgnoringCache = () => ordem.push('reload');
+      window.__viAudit.webviewPronta = () => ordem.push('login');
+      for (const evento of ['dom-ready', 'did-finish-load', 'dom-ready', 'did-finish-load']) {
+        webview.dispatchEvent(new Event(evento));
+      }
+      return ordem;
+    } finally {
+      pane._hardFeito = hardFeito;
+      webview.getURL = getURL;
+      webview.reloadIgnoringCache = reloadIgnoringCache;
+      window.__viAudit.webviewPronta = webviewPronta;
+    }
+  })()`);
+  checar('login é injetado uma vez, depois do reload inicial', JSON.stringify(ordemDoLogin) === '["reload","login"]', JSON.stringify(ordemDoLogin));
+
   // a grade do launcher é substituída por uma de mentira: aqui só interessa o painel falando com ela
   await rodar(`(() => {
     window.__fichaFalsa = {
@@ -452,6 +479,55 @@ async function principal() {
   checar('play preenche o login na aba', (await rodar("JSON.stringify(window.__panesFalsos['1']._pendingLogin || null)")) === JSON.stringify({ email: 'parcial@buslink24.com', pw: 'senhaQuatro' }));
   checar('play volta para a grade', (await rodar("document.body.dataset.view")) === 'grid');
 
+  const loginDoPlay = await rodar(`(() => {
+    const pane = window.__panesFalsos[1];
+    const webview = pane._webview;
+    const executeJavaScript = webview.executeJavaScript;
+    let codigo;
+    try {
+      webview.closest = () => pane;
+      webview.executeJavaScript = async (script) => { codigo = script; };
+      webview.getURL = () => 'about:blank';
+      window.__viAudit.webviewPronta(webview);
+      webview.getURL = () => 'https://valoridle.com.br.exemplo.invalid/';
+      window.__viAudit.webviewPronta(webview);
+      const aguardou = !codigo && Boolean(pane._pendingLogin);
+      webview.getURL = () => webview.src;
+      window.__viAudit.webviewPronta(webview);
+      return { aguardou, codigo };
+    } finally {
+      webview.executeJavaScript = executeJavaScript;
+    }
+  })()`);
+  checar('play preserva o login pendente até carregar o domínio do jogo', loginDoPlay.aguardou);
+
+  const enviouUmaVez = loginDoPlay.codigo && await rodar(`(() => {
+    const tela = document.createElement('div');
+    tela.style.cssText = 'position:absolute;left:-9999px;top:0'; // visível para o login (que só usa formulário visível), fora da tela
+    document.body.append(tela);
+    try {
+      // tela-título do lançamento: o formulário já está no DOM; o login só sai com o jogo em modo firebase
+      tela.innerHTML = '<div id="title"><form data-f="login"><input name="email"><input name="pw"><button type="submit">ENTRAR</button></form></div>';
+      const lidas = [];
+      tela.addEventListener('submit', (evento) => {
+        evento.preventDefault();
+        const dados = new FormData(evento.target);
+        lidas.push(dados.get('email') === 'parcial@buslink24.com' && dados.get('pw') === 'senhaQuatro');
+      });
+      const tarefas = [];
+      const doc = { getElementById: (id) => tela.querySelector('#' + id), querySelector: (s) => tela.querySelector(s), querySelectorAll: (s) => tela.querySelectorAll(s) };
+      const win = { __VI: { ACCT: () => ({ mode: 'firebase', user: null }) } };
+      ((window, document, location, setTimeout) => {
+        ${loginDoPlay.codigo}
+      })(win, doc, { origin: 'https://valoridle.com.br' }, (tarefa) => tarefas.push(tarefa));
+      tarefas.shift()?.(); // jogo pronto: preenche e envia o formulário
+      return lidas.length === 1 && lidas[0];
+    } finally {
+      tela.remove();
+    }
+  })()`);
+  checar('play abre o formulário e envia o login automaticamente', enviouUmaVez);
+
   await rodar("document.getElementById('btnAudit').click()");
   await rodar('new Promise(r => setTimeout(r, 400))');
   const linhaRodando = await rodar("(()=>{const b=[...document.querySelectorAll('#auditRows tr.audit-row')].find(r=>/ContaParcial/.test(r.textContent));return {aba: (b.querySelector('.audit-aba')||{}).textContent||'', rodando: b.classList.contains('is-rodando'), temParar: !!b.querySelector('.audit-act.parar'), temPlay: !!b.querySelector('.audit-act.play')};})()");
@@ -496,6 +572,7 @@ async function principal() {
   );
   checar('filtro "nunca auditadas" pega só quem não tem veredito', nunca === 2, 'nunca=' + nunca);
   checar('filtro "sem uid" pega a criação não confirmada', semUid === 1, 'sem-uid=' + semUid);
+
 
   // volta para o filtro das "sem itens": o contador de cada filtro foi lido acima
   await filtrarPor('sem-itens');
@@ -1030,6 +1107,18 @@ async function principal() {
   const errosPainel = await rodar("(() => { const t = document.getElementById('auditToast'); return t ? t.textContent : ''; })()");
   if (errosPainel && /Não consegui|Falha/.test(errosPainel)) checar('nenhum erro de painel', false, errosPainel);
 
+  /* tempo real: com a aba aberta, o painel relê o save sozinho (só leitura, sem "parar") */
+  await rodar(`document.querySelector('#grid webview').executeJavaScript(${JSON.stringify(
+    "window.__chamadasVivo = []; window.__viAuditor.auditarAgora = async function (uid, op) { window.__chamadasVivo.push(op || null); return { uid: 'UID_SYNC', nick: 'VindaDaAba', status: 'boa', contagens: { miticos: { itens: 0, herois: 0, total: 0 }, supremos: { itens: 0, herois: 0, total: 0 } }, herois: [], itens: [{ nome: 'Espada ao Vivo', r: 3 }], atualizadoEm: Date.now() }; }; true",
+  )}, true)`);
+  await rodar("(()=>{const w=document.querySelector('#grid webview');w.__urlReal=w.getURL;w.getURL=()=>'https://valoridle.com.br/';return true})()");
+  await new Promise((r) => setTimeout(r, 16500));
+  await rodar("(()=>{const w=document.querySelector('#grid webview');w.getURL=w.__urlReal;delete w.__urlReal;return true})()");
+  const vivo = JSON.parse(fs.readFileSync(path.join(usuarioData, 'valor-auditoria.json'), 'utf8')).registros.find((r) => r.uid === 'UID_SYNC');
+  checar('itens da aba aberta atualizam sozinhos (tempo real)', !!vivo && JSON.stringify(vivo.itens || []).includes('Espada ao Vivo'), JSON.stringify(vivo && vivo.itens));
+  const opsVivo = await rodar("document.querySelector('#grid webview').executeJavaScript('JSON.stringify(window.__chamadasVivo)', true)");
+  checar('leitura ao vivo pede modo só leitura', /"aoVivo":true/.test(opsVivo), opsVivo);
+
   janela.destroy();
 }
 
@@ -1046,6 +1135,11 @@ app.whenReady().then(async () => {
   if (erroFatal) console.log('ERRO FATAL:', erroFatal);
   console.log(`\n${resultados.length - falhas.length}/${resultados.length} verificações passaram`);
 
-  fs.rmSync(usuarioData, { recursive: true, force: true });
-  app.exit(falhas.length || erroFatal ? 1 : 0);
+  try {
+    fs.rmSync(usuarioData, { recursive: true, force: true, maxRetries: 3 });
+  } catch (err) {
+    console.warn('Não consegui limpar os dados temporários do teste:', err.code);
+  } finally {
+    app.exit(falhas.length || erroFatal ? 1 : 0);
+  }
 });

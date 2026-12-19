@@ -41,6 +41,10 @@ Os arquivos saem em `dist/`:
 
 ## Painel de auditoria (Valor Idle)
 
+Com o Auditor do Valor Idle ativado, o launcher pula as telas de boas-vindas, os
+guias dos menus, a escolha de avatar e os anúncios de novo herói. O primeiro baú
+é aberto pelo fluxo do próprio jogo, e as telas da abertura e da recompensa ficam ocultas.
+
 O launcher injeta o **auditor** do Valor Idle nas abas abertas nesse jogo (como faz com o
 PIW-QOL) e recebe o resultado no painel — sem Tampermonkey e sem copiar arquivo à mão.
 
@@ -76,7 +80,8 @@ cupons com o resultado de cada um (`✓ resgatado`, `✕ já usado nesta conta`,
 inválido`, `· ainda não tentado`). O filtro **Faltam cupons** isola as contas antigas que ainda
 não pegaram tudo, e **🎟 Resgatar cupons** roda a lista nelas — pulando o que já foi resgatado,
 então um cupom novo só é tentado onde ele realmente falta. A lista fica no `config.json`
-(`cupons`), editável pelo botão **🎟 lista (N)**.
+(`cupons`), editável pelo botão **🎟 lista (N)**. O piloto e a auditoria só tentam
+os códigos dessa lista. Salvar a lista vazia desativa as tentativas de resgate.
 
 ### Conta barrada pela rede (limite de contas)
 
