@@ -63,10 +63,11 @@ function classeLista(alvo, classes) {
  * `atraso` exige N buscas até o painel montar os botões.
  */
 function montarJogo(opcoes = {}) {
-  const o = Object.assign({ baus: { branco: 5 }, vip: true, travado: false, semBotao: false, atraso: 0, cartas: 0, parede: false }, opcoes);
+  const o = Object.assign({ baus: { branco: 5 }, vip: true, travado: false, semBotao: false, atraso: 0, cartas: 0, parede: false, noticia: false, nickAberto: false }, opcoes);
   const estado = {
     painel: false,
     bloqueio: !!o.bloqueio,
+    noticia: !!o.noticia,
     correio: false,
     tipo: Object.keys(o.baus)[0] || 'branco',
     restantes: { ...o.baus },
@@ -77,6 +78,15 @@ function montarJogo(opcoes = {}) {
     ultimaLeva: 0,
     cliques: [],
     toasts: [],
+    s: o.s || null,
+    acct: o.acct || null,
+    nickAberto: !!o.nickAberto,
+    nickErr: '',
+    nickTentados: [],
+    cliquesJogar: 0,
+    salvouLocal: 0,
+    renderAcct: 0,
+    s1Msg: '',
   };
 
   const descontar = (tipo, quantos) => {
@@ -108,9 +118,41 @@ function montarJogo(opcoes = {}) {
     getAttribute: (n) => (n === 'data-k' ? k : null),
   });
 
+  /* ---------- tela "Escolha seu nick" (e botão JOGAR da S1) ---------- */
+  const inputNick = el({ value: '' });
+  const errNick = el({ textContent: '' });
+  const botaoNick = el({
+    click() {
+      const nick = inputNick.value;
+      estado.nickTentados.push(nick);
+      if (o.aoNick) return o.aoNick(nick, estado);
+      estado.s.prof.nick = nick;
+      estado.nickAberto = false;
+    },
+  });
+  const formNickEl = el({
+    querySelector(sel) {
+      if (sel === 'input[name="nick"]') return inputNick;
+      if (sel === 'button[type="submit"], button') return botaoNick;
+      return null;
+    },
+    requestSubmit() { botaoNick.click(); },
+  });
+  const nickBox = classeLista(el({ className: 'modal-box m-nick' }), 'modal-box m-nick');
+  const botaoEntrar = el({
+    click() {
+      estado.cliquesJogar += 1;
+      if (o.aoJogar) o.aoJogar(estado);
+    },
+  });
+
   function procurar(sel) {
+    if (sel === '#modalBox.m-nick') return estado.nickAberto ? nickBox : null;
+    if (sel === '#modalBox.m-nick #nickF' || sel === '#modalBox.m-nick form') return estado.nickAberto ? formNickEl : null;
+    if (sel === '#title [data-ti="enter"]' || sel === '#title .s1c-go' || sel === '#title [data-ti="play"]') return botaoEntrar;
+    if (sel === '#title .s1c-msg') return estado.s1Msg ? el({ textContent: estado.s1Msg }) : null;
     if (sel === '[data-act="hudChest"]') return botao('hudChest', () => {
-      if (estado.bloqueio) return;
+      if (estado.bloqueio || estado.noticia) return;   // modal alheio aberto impede o HUD
       if (o.semEspaco) { estado.bloqueio = true; return; }
       estado.painel = true;
       estado.buscas = 0;
@@ -138,7 +180,7 @@ function montarJogo(opcoes = {}) {
         : null;
     }
     if (sel === '.m-post .pst-list [data-act="postGet"]') return null;
-    if (sel === '.modal-box [data-act="closeModal"]') return el({ click: () => { estado.cliques.push('closeModal'); estado.painel = false; estado.correio = false; estado.bloqueio = false; } });
+    if (sel === '.modal-box [data-act="closeModal"]') return el({ click: () => { estado.cliques.push('closeModal'); estado.painel = false; estado.correio = false; estado.bloqueio = false; estado.noticia = false; } });
     if (sel === '#modalBox.m-cxg [data-act="openAllVip"]') {
       if (!estado.painel || !o.vip) return null;
       if ((estado.restantes[estado.tipo] || 0) <= 0) return null;
@@ -180,11 +222,17 @@ function montarJogo(opcoes = {}) {
     }),
     createElement: () => el(),
     getElementById(id) {
-      if (id === 'modal') return classeLista(el(), estado.painel || estado.correio || estado.bloqueio ? '' : 'hidden');
+      if (id === 'modal') return classeLista(el(), estado.painel || estado.correio || estado.bloqueio || estado.noticia || estado.nickAberto ? '' : 'hidden');
       if (id === 'modalBox') {
+        if (estado.nickAberto) return nickBox;
         if (estado.bloqueio) return el({ className: 'modal-box m-pick' });
-        return estado.painel ? painelEl : (estado.correio ? el() : null);
+        if (estado.painel) return painelEl;
+        if (estado.noticia) return el({ className: 'modal-box m-news' });
+        return estado.correio ? el() : null;
       }
+      if (id === 'nickF') return estado.nickAberto ? formNickEl : null;
+      if (id === 'nickErr') { errNick.textContent = estado.nickErr || ''; return errNick; }
+      if (id === 'title') return el({ classList: { contains: () => false } });
       return null;
     },
     querySelectorAll(sel) {
@@ -221,6 +269,7 @@ function montarJogo(opcoes = {}) {
     console: { log() {}, warn() {}, error() {} },
     Date,
     Promise,
+    Event: class Event { constructor(type) { this.type = type; } },
     setTimeout: (fn) => setTimeout(fn, 0), // as esperas do auditor não gastam tempo real
     setInterval: (fn, ms) => { (o.intervalos = o.intervalos || []).push({ fn, ms }); return 0; },
     clearTimeout,
@@ -399,4 +448,316 @@ test('sem __VI nenhum: cai na tela e o log diz o motivo', async () => {
   await api.abrirBaus(r);
   assert.equal(estado.restantes.branco, 0);
   assert.ok(api.estado(20).log.some((l) => /sem API \(__VI ausente/.test(l)), 'o log explica por que usou a tela');
+});
+
+test('modal de notícias (m-news) é fechado logo e os baús abrem sem esperar o ciclo de 2,5 s', async () => {
+  const { api, estado } = montarJogo({ baus: { branco: 2 }, vip: true, noticia: true });
+  const r = resultadoVazio();
+  await api.abrirBaus(r);
+  const fecha = estado.cliques.indexOf('closeModal');
+  const abre = estado.cliques.indexOf('hudChest');
+  assert.ok(fecha >= 0, 'fechou o modal de notícias');
+  assert.ok(abre > fecha, 'clicou no HUD depois de fechar');
+  assert.equal(estado.restantes.branco, 0);
+  assert.equal(r.baus.parou, '');
+  assert.equal(r.baus.abertos, 2);
+});
+
+test('conta em prévia local (uid "local") não coleta, não audita e não resgata cupons', async () => {
+  const V = { ACCT: () => ({ mode: 'local', user: { uid: 'local', provider: 'local', email: '' } }) };
+  const { api, estado } = montarJogo({ V, baus: { branco: 2 }, vip: true });
+  const r = await api.cuidarDaConta({});
+  assert.match(r.erro, /prévia local/);
+  assert.equal(r.baus.abertos, 0);
+  assert.deepEqual(estado.cliques.filter((c) => c !== 'closeModal'), [], 'não clica em nada no jogo');
+  const a = await api.auditarAgora();
+  assert.equal(a.codigo, 'previa-local');
+  assert.match(a.erro, /prévia local/);
+  const c = await api.resgatarCuponsAgora(['BEMVINDOVLAD']);
+  assert.match(c.erro, /prévia local/);
+});
+
+/* ---------- tela "Escolha seu nick" ---------- */
+
+function acctReal(email = 'conta@buslink24.com') {
+  return { mode: 'firebase', user: { uid: 'u1', email, provider: 'password', fresh: true } };
+}
+
+test('garantirNick recupera o nick que já existe no servidor (nickMine) e fecha o modal', async () => {
+  let jogo;
+  const V = {
+    ACCT: () => jogo.estado.acct,
+    S: () => jogo.estado.s,
+    nickMine: async () => 'V3sfn5vq',
+    saveLocal() { jogo.estado.salvouLocal += 1; },
+    renderAcct() { jogo.estado.renderAcct += 1; },
+    closeModal() { jogo.estado.nickAberto = false; },
+  };
+  jogo = montarJogo({
+    V,
+    nickAberto: true,
+    s: { prof: { nick: '' } },
+    acct: acctReal(),
+  });
+  const r = await jogo.api.garantirNick();
+  assert.equal(r.ok, true);
+  assert.equal(r.nick, 'V3sfn5vq');
+  assert.equal(jogo.estado.s.prof.nick, 'V3sfn5vq', 'aplicou o nick no estado do jogo');
+  assert.equal(jogo.estado.nickAberto, false, 'fechou o modal de nick');
+  assert.equal(jogo.estado.salvouLocal, 1, 'salvou o nick no save local');
+  assert.equal(jogo.estado.renderAcct, 1, 'atualizou o topo/perfil');
+  assert.deepEqual(jogo.estado.nickTentados, [], 'não precisou enviar nick novo');
+});
+
+test('garantirNick preenche o formulário e envia um nick válido até o jogo confirmar', async () => {
+  let jogo;
+  const V = {
+    ACCT: () => jogo.estado.acct,
+    S: () => jogo.estado.s,
+    nickMine: async () => null,
+    nickSuggest: () => 'ab', // sugestão inválida: precisa gerar outro
+    nickNewCheck: () => '',
+    saveLocal() {},
+    renderAcct() {},
+    closeModal() { jogo.estado.nickAberto = false; },
+  };
+  jogo = montarJogo({
+    V,
+    nickAberto: true,
+    s: { prof: { nick: '' } },
+    acct: acctReal(),
+    aoNick(nick, estado) {
+      if (!/^[A-Za-z0-9_]{3,16}$/.test(nick)) { estado.nickErr = 'Nick inválido.'; return; }
+      estado.nickErr = '';
+      estado.s.prof.nick = nick;
+      estado.nickAberto = false;
+    },
+  });
+  const r = await jogo.api.garantirNick();
+  assert.equal(r.ok, true);
+  assert.equal(r.nick, jogo.estado.s.prof.nick);
+  assert.match(r.nick, /^[A-Za-z0-9_]{3,16}$/, 'confirmou um nick válido');
+  assert.notEqual(r.nick, 'ab');
+  assert.equal(jogo.estado.nickAberto, false, 'saiu do modal de nick');
+  assert.deepEqual(jogo.estado.nickTentados, [r.nick]);
+});
+
+test('garantirNick tenta outro candidato quando o jogo recusa o primeiro', async () => {
+  let jogo;
+  const V = {
+    ACCT: () => jogo.estado.acct,
+    S: () => jogo.estado.s,
+    nickMine: async () => null,
+    nickSuggest: () => 'Candidato1',
+    nickNewCheck: () => '',
+    saveLocal() {},
+    renderAcct() {},
+    closeModal() { jogo.estado.nickAberto = false; },
+  };
+  jogo = montarJogo({
+    V,
+    nickAberto: true,
+    s: { prof: { nick: '' } },
+    acct: acctReal(),
+    aoNick(nick, estado) {
+      if (estado.nickTentados.length === 1) {
+        estado.nickErr = 'Esse nick já está em uso. Tente outro.';
+        return;
+      }
+      estado.nickErr = '';
+      estado.s.prof.nick = nick;
+      estado.nickAberto = false;
+    },
+  });
+  const r = await jogo.api.garantirNick();
+  assert.equal(r.ok, true);
+  assert.equal(jogo.estado.nickAberto, false);
+  assert.equal(jogo.estado.nickTentados.length, 2, 'tentou dois nicks');
+  assert.equal(jogo.estado.nickTentados[0], 'Candidato1');
+  assert.equal(r.nick, jogo.estado.nickTentados[1]);
+  assert.ok(jogo.api.estado(20).log.some((l) => /recusado: Esse nick já está em uso/.test(l)));
+});
+
+test('garantirNick falha com erro claro e mantém o modal aberto quando todos os nicks são recusados', async () => {
+  let jogo;
+  const V = {
+    ACCT: () => jogo.estado.acct,
+    S: () => jogo.estado.s,
+    nickMine: async () => null,
+    nickSuggest: () => 'Candidato1',
+    nickNewCheck: () => '',
+    saveLocal() {},
+    renderAcct() {},
+    closeModal() { jogo.estado.nickAberto = false; },
+  };
+  jogo = montarJogo({
+    V,
+    nickAberto: true,
+    s: { prof: { nick: '' } },
+    acct: acctReal(),
+    aoNick(nick, estado) {
+      estado.nickErr = 'Esse nick não pode ser usado. Tente outro.';
+    },
+  });
+  const r = await jogo.api.garantirNick();
+  assert.equal(r.ok, false);
+  assert.match(r.erro, /conta presa no nick/);
+  assert.match(r.erro, /não pode ser usado/);
+  assert.equal(jogo.estado.nickAberto, true, 'não fechou o modal fingindo sucesso');
+  assert.ok(jogo.estado.nickTentados.length >= 2, 'tentou mais de um candidato');
+});
+
+test('cuidarDaConta sai do nick antes de falar com a API e não chama state sem nick', async () => {
+  const eventos = [];
+  let jogo;
+  const V = {
+    ACCT: () => jogo.estado.acct,
+    S: () => jogo.estado.s,
+    nickMine: async () => null,
+    nickSuggest: () => null,
+    nickNewCheck: () => '',
+    saveLocal() {},
+    renderAcct() {},
+    closeModal() { eventos.push('nick-fechado'); jogo.estado.nickAberto = false; },
+    read: async (colecao) => {
+      eventos.push('read:' + colecao);
+      if (!jogo.estado.s.prof.nick) throw new Error('leu state sem nick');
+      return { chests: { branco: 0, azul: 0, dourado: 0, vermelho: 0 } };
+    },
+    mkCall: async () => ({ res: [] }),
+    mkSync: async () => {},
+    renderTop() {}, renderPanel() {},
+  };
+  jogo = montarJogo({
+    V,
+    nickAberto: true,
+    baus: {},
+    s: { prof: { nick: '' }, dchests: [] },
+    acct: acctReal(),
+    aoNick(nick, estado) {
+      estado.nickErr = '';
+      estado.s.prof.nick = nick;
+      estado.nickAberto = false;
+    },
+  });
+  const r = await jogo.api.cuidarDaConta({});
+  assert.equal(r.erro, null);
+  assert.ok(eventos.includes('read:state'), 'depois de resolver o nick seguiu para a API');
+  assert.equal(jogo.estado.s.prof.nick.length >= 3, true);
+  assert.equal(jogo.estado.nickAberto, false);
+  assert.equal(jogo.estado.nickTentados.length, 1, 'enviou um único nick válido');
+});
+
+test('garantirNick insiste no JOGAR da S1 quando a primeira tentativa falha e resolve o nick depois', async () => {
+  let jogo;
+  const V = {
+    ACCT: () => jogo.estado.acct,
+    S: () => jogo.estado.s,
+    nickMine: async () => null,
+    nickSuggest: () => null,
+    nickNewCheck: () => '',
+    saveLocal() {},
+    renderAcct() {},
+    closeModal() { jogo.estado.nickAberto = false; },
+  };
+  jogo = montarJogo({
+    V,
+    nickAberto: false,
+    s: null,
+    acct: acctReal(),
+    aoJogar(estado) {
+      if (estado.cliquesJogar === 1) {
+        estado.s1Msg = 'Não deu para carregar seu progresso agora. Confira a internet e toque em Entrar de novo.';
+        return;
+      }
+      estado.s1Msg = '';
+      estado.s = { prof: { nick: '' } };
+      estado.nickAberto = true;
+    },
+    aoNick(nick, estado) {
+      estado.nickErr = '';
+      estado.s.prof.nick = nick;
+      estado.nickAberto = false;
+    },
+  });
+  const r = await jogo.api.garantirNick();
+  assert.equal(r.ok, true, 'não desistiu na primeira falha transitória da S1');
+  assert.match(r.nick, /^[A-Za-z0-9_]{3,16}$/);
+  assert.equal(jogo.estado.cliquesJogar, 2, 'clicou em JOGAR de novo após o erro da S1');
+  assert.equal(jogo.estado.nickAberto, false);
+  assert.ok(jogo.api.estado(20).log.some((l) => /S1 não carregou o progresso; tentando entrar de novo/.test(l)));
+});
+
+test('garantirNick clica JOGAR na S1 e, se o jogo não carregar o progresso, falha com erro claro após insistir', async () => {
+  let jogo;
+  const V = {
+    ACCT: () => jogo.estado.acct,
+    S: () => jogo.estado.s,
+  };
+  jogo = montarJogo({
+    V,
+    nickAberto: false,
+    s: null,
+    acct: acctReal(),
+    aoJogar(estado) {
+      estado.s1Msg = 'Não deu para carregar seu progresso agora. Confira a internet e toque em Entrar de novo.';
+    },
+  });
+  const r = await jogo.api.garantirNick();
+  assert.equal(r.ok, false);
+  assert.match(r.erro, /não deu para carregar o progresso/i);
+  assert.equal(jogo.estado.cliquesJogar, 3, 'tentou o JOGAR 3 vezes no total e não ficou insistindo para sempre');
+  assert.equal(jogo.estado.nickAberto, false);
+});
+
+test('garantirNick não dá sucesso falso quando o jogo abre com S mas sem prof/nick nem modal', async () => {
+  let jogo;
+  const V = {
+    ACCT: () => jogo.estado.acct,
+    S: () => jogo.estado.s,
+  };
+  jogo = montarJogo({
+    V,
+    nickAberto: false,
+    s: null,
+    acct: acctReal(),
+    aoJogar(estado) {
+      estado.s = {}; // init() antes do profEnter preencher o perfil
+    },
+  });
+  const r = await jogo.api.garantirNick();
+  assert.equal(r.ok, false);
+  assert.match(r.erro, /sem nick e o jogo não abriu o pedido de nick/);
+  assert.equal(jogo.estado.nickAberto, false);
+});
+
+test('cuidarDaConta cancela com erro claro e não chama a API se o nick não for resolvido', async () => {
+  const leituras = [];
+  let jogo;
+  const V = {
+    ACCT: () => jogo.estado.acct,
+    S: () => jogo.estado.s,
+    nickMine: async () => null,
+    nickSuggest: () => null,
+    nickNewCheck: () => '',
+    saveLocal() {},
+    renderAcct() {},
+    closeModal() { jogo.estado.nickAberto = false; },
+    read: async (colecao) => { leituras.push(colecao); return { chests: { branco: 3 } }; },
+    mkCall: async () => { leituras.push('mkCall'); return { res: [] }; },
+  };
+  jogo = montarJogo({
+    V,
+    nickAberto: true,
+    s: { prof: { nick: '' }, dchests: [] },
+    acct: acctReal(),
+    aoNick(nick, estado) {
+      estado.nickErr = 'Esse nick não pode ser usado. Tente outro.';
+    },
+  });
+  const r = await jogo.api.cuidarDaConta({});
+  assert.match(r.erro, /conta presa no nick/);
+  assert.equal(r.fase, 'nick');
+  assert.deepEqual(leituras, [], 'não chamou state/mkCall sem nick (evita Missing or insufficient permissions)');
+  assert.equal(jogo.estado.nickAberto, true, 'deixou o modal aberto para o usuário ver o motivo');
 });

@@ -1479,13 +1479,18 @@ function enterAll() {
 
 let filaDeAbas = Promise.resolve();
 
-/** Abre uma aba nova (a menor numeração livre) e devolve o id dela. */
-async function criarAba() {
-  // uma de cada vez: o painel pode pedir várias abas em paralelo e, sem isso,
-  // duas chamadas leem a mesma lista e escolhem o mesmo id
-  const vez = filaDeAbas.then(() => abrirAbaNova());
+/** operações de abrir/fechar aba andam uma de cada vez: senão duas leem a mesma lista */
+function enfileirarAba(fn) {
+  const vez = filaDeAbas.then(fn);
   filaDeAbas = vez.catch(() => {});
   return vez;
+}
+
+/** Abre uma aba nova (a menor numeração livre) e devolve o id dela. */
+function criarAba() {
+  // uma de cada vez: o painel pode pedir várias abas em paralelo e, sem isso,
+  // duas chamadas leem a mesma lista e escolhem o mesmo id
+  return enfileirarAba(abrirAbaNova);
 }
 
 async function abrirAbaNova() {
@@ -1495,6 +1500,8 @@ async function abrirAbaNova() {
   while (used.has(nextId)) nextId += 1;
 
   const openAccounts = [...open, nextId];
+  // lista em memória já atualizada: outra operação não pode ler a lista antiga enquanto o disco grava
+  config = { ...config, openAccounts, accountCount: openAccounts.length };
   config = await window.launcher.setConfig({
     openAccounts,
     accountCount: openAccounts.length,
@@ -1519,13 +1526,20 @@ async function addTab() {
  * onde colar URL nenhuma).
  */
 async function fecharAba(accountId) {
-  const pane = gridEl.querySelector(`.pane[data-account="${Number(accountId)}"]`);
+  // entra na mesma fila de criarAba: fechar duas abas em paralelo (ou criar enquanto
+  // fecha) lia a lista antiga e gravava um openAccounts com abas que não existem mais
+  return enfileirarAba(() => fecharAbaAgora(accountId));
+}
+
+async function fecharAbaAgora(accountId) {
+  const id = Number(accountId);
+  const pane = gridEl.querySelector(`.pane[data-account="${id}"]`);
   if (!pane) return false;
 
-  const remaining = getOpenAccounts().filter((id) => id !== Number(accountId));
+  const remaining = getOpenAccounts().filter((other) => other !== id);
   const nextIds = remaining.length > 0 ? remaining : [1];
 
-  void window.launcher.closePopout(Number(accountId));
+  void window.launcher.closePopout(id);
 
   pane._destroy?.();
   const webview = pane._webview;
@@ -1533,6 +1547,12 @@ async function fecharAba(accountId) {
     webview?.removeAttribute('src');
   } catch (_) {}
   pane.remove();
+
+  // atualiza a lista em memória antes de gravar: a fila de auditoria não pode
+  // enxergar a aba recém-fechada enquanto o config ainda está sendo salvo
+  config = { ...config, openAccounts: nextIds, accountCount: nextIds.length };
+  if (remaining.length === 0) syncGrid(nextIds);
+  else applyLayout();
 
   config = await window.launcher.setConfig({
     openAccounts: nextIds,

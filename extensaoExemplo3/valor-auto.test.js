@@ -4,12 +4,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelho: 0 }, ovoPronto = false, ec = 0, inc: incIni = [], eg = 0, incMax = null, cartas = [], cupons = {}, codesSalvos = null, itens = [], herois = [], party = [], pvp = {}, vendaRecusada = false, bauDaItem = false } = {}) {
+function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelho: 0 }, dchests = [], vip = true, recusarMulti = false, ovoPronto = false, ec = 0, inc: incIni = [], eg = 0, incMax = null, cartas = [], cupons = {}, codesSalvos = null, itens = [], herois = [], party = [], pvp = {}, vendaRecusada = false, bauDaItem = false, conta = null, timersParados = false, modalNick = false, nickPendente = false, auditor = null } = {}) {
   let bandeja = ec, ovosRaros = eg;
   const inc = incIni.map((x) => ({ ...x }));
   const maxInc = incMax == null ? incIni.length : incMax;
-  const log = { mk: [], rk: [], cliques: [], intervalos: [], timeouts: [], outros: [], vendas: [], reciclas: [] };
-  const estado = { dchests: [], items: itens.map((x) => ({ ...x })), heroes: herois.map((x) => ({ ...x })), party: party.slice(), pvp: { ...pvp } };
+  const log = { mk: [], rk: [], cliques: [], intervalos: [], timeouts: [], outros: [], vendas: [], reciclas: [], leituras: [], logs: [] };
+  const estado = { dchests: dchests.map((x) => ({ ...x })), items: itens.map((x) => ({ ...x })), heroes: herois.map((x) => ({ ...x })), party: party.slice(), pvp: { ...pvp }, modalNick: !!modalNick };
+  if (nickPendente) estado.prof = { nick: '' };
   // imita a delegação do jogo: change em [data-chg="sellItemR"] grava o filtro; clique em [data-act="sellItems"]
   // vende !eq && !lk && !rf && r <= filtro (mesma regra do ACT.sellItems do jogo)
   const jogo = { sellItemR: 0, dupR: 6 };
@@ -39,11 +40,16 @@ function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelh
   const filho = () => ({ style: {}, children: [], appendChild(c) { this.children.push(c); }, setAttribute(k, v) { this[k] = v; }, addEventListener(ev, fn) { this['on' + ev] = fn; }, textContent: '', dispatchEvent(ev) { if (ev.type === 'change') aoMudar(this); }, click() { aoClicar(this); }, remove() { this.removido = true; } });
   const body = filho();
   const V = {
-    ACCT: () => ({ user: { uid: 'u1' } }),
+    ACCT: () => conta || { user: { uid: 'u1' }, mode: 'firebase' },
     S: () => estado,
-    read: async () => ({ chests: { ...baus } }),
+    read: async () => { log.leituras.push('state'); return { chests: { ...baus } }; },
     mkCall: async (n, a) => {
-      if (n === 'chest') { log.mk.push(a.k + ':' + a.n); if (bauDaItem) for (let i = 0; i < a.n; i++) estado.items.push({ id: 100 + i, r: 2 }); return { res: Array.from({ length: a.n }, () => ({ sold: false, obj: { r: 2 } })) }; }
+      if (n === 'chest') {
+        log.mk.push(a.k + ':' + a.n + (a.slot != null ? '@' + a.slot : ''));
+        if (recusarMulti && a.n > 1) throw new Error('Abrir vários baús de uma vez é vantagem do VIP');
+        if (bauDaItem) for (let i = 0; i < a.n; i++) estado.items.push({ id: 100 + i, r: 2 });
+        return { res: Array.from({ length: a.n }, () => ({ sold: false, obj: { r: 2 } })) };
+      }
       log.outros.push(n + (a && a.k ? ':' + a.k : '') + (a && a.code ? ':' + a.code : '') + (a && a.id != null ? ':' + a.id : ''));
       if (n === 'post') return { post: caixa.map((c) => ({ ...c })) };
       if (n === 'postGet') { const c = caixa.find((x) => x.id === a.id); if (c) c.got = true; return {}; }
@@ -61,11 +67,13 @@ function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelh
     },
     mkSync: async () => {}, renderTop() {}, renderPanel() {},
   };
+  if (vip !== null) V.vipOn = () => vip;
   const doc = {
     body,
     createElement: () => filho(),
     createTextNode: (t) => ({ t }),
     querySelector: (sel) => {
+      if (sel === '#modalBox.m-nick' || sel === '#nickF') return estado.modalNick ? { click() {} } : null;
       const m = /data-act="(\w+)"/.exec(sel);
       return m ? { click() { log.cliques.push(m[1]); } } : null;
     },
@@ -74,11 +82,12 @@ function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelh
     window: { __VI: V },
     document: doc,
     localStorage: { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = v; } },
-    console: { log() {} },
+    console: { log: (...a) => log.logs.push(a.join(' ')) },
     Date, Promise, JSON, Number, Event: class { constructor(type, o) { this.type = type; this.bubbles = !!(o && o.bubbles); } },
-    setTimeout: (fn, ms) => { log.timeouts.push({ fn, ms }); return setTimeout(fn, 0); },
+    setTimeout: (fn, ms) => { log.timeouts.push({ fn, ms }); return timersParados ? 0 : setTimeout(fn, 0); },
     setInterval: (fn, ms) => { log.intervalos.push({ fn, ms }); return 0; },
   };
+  if (auditor) ctx.window.__viAuditor = auditor;
   vm.runInNewContext(fs.readFileSync(__dirname + '/valor-auto.js', 'utf8'), ctx);
   const checks = () => (body.children[0] ? body.children[0].children : []).flatMap((c) => c.children || []).filter((c) => c['data-vi-auto']);
   const seletor = (k = 'limpar') => (body.children[0] ? body.children[0].children : []).flatMap((c) => c.children || []).find((c) => c['data-vi-auto-ate'] === k);
@@ -86,6 +95,15 @@ function montar({ salvo = null, baus = { branco: 3, azul: 0, dourado: 0, vermelh
 }
 const pausa = () => new Promise((z) => setTimeout(z, 40));
 const varrerBaus = async (t) => { t.log.intervalos.find((x) => x.ms === 30000).fn(); await pausa(); };
+
+test('prévia local (uid "local") não liga o auto nem agenda ciclos', () => {
+  const t = montar({ conta: { mode: 'local', user: { uid: 'local', provider: 'local', email: '' } }, timersParados: true });
+  assert.deepEqual(t.log.mk, []);
+  assert.deepEqual(t.log.cliques, []);
+  assert.equal(t.log.intervalos.length, 0, 'não agenda ciclos de baú/ovo/rotina');
+  assert.equal(t.log.timeouts.length, 1, 'só tenta de novo esperando a conta real aparecer');
+  assert.equal(t.log.timeouts[0].ms, 800);
+});
 
 test('tudo ligado por padrão: abre baú, depois equipa equipe e itens', async () => {
   const t = montar();
@@ -383,4 +401,143 @@ test('limpar e reciclar juntos: itens primeiro, depois heróis', async () => {
   const t = montar({ salvo: { ...TODOS_OFF, limpar: true, reciclar: true }, itens: ITENS, herois: HEROIS });
   await limparAgora(t); await new Promise((z) => setTimeout(z, 1600));
   assert.deepEqual(t.log.cliques, ['venda', 'recicla']);
+});
+
+/* ---------- conta presa na tela "Escolha seu nick" ---------- */
+
+test('modal de nick pendente: auto não liga nem lê state; pede ao auditor e só liga depois do nick', async () => {
+  let resolverNick;
+  let chamadas = 0;
+  let t;
+  const auditor = {
+    garantirNick: () => {
+      chamadas += 1;
+      return new Promise((res) => { resolverNick = res; });
+    },
+  };
+  t = montar({
+    modalNick: true,
+    nickPendente: true,
+    auditor,
+    timersParados: true,
+    salvo: { ...TODOS_OFF, baus: true },
+  });
+  await pausa();
+  assert.equal(chamadas, 1, 'pediu ao auditor para resolver o nick');
+  assert.equal(typeof resolverNick, 'function');
+  assert.equal(t.log.intervalos.length, 0, 'não ligou enquanto o nick não foi resolvido');
+  assert.deepEqual(t.log.leituras, [], 'não leu state (evita Missing or insufficient permissions)');
+  assert.deepEqual(t.log.mk, [], 'não abriu baús sem nick');
+  assert.ok(!t.log.logs.some((l) => /auto ligado/.test(l)), 'não anunciou auto ligado');
+
+  t.estado.modalNick = false;
+  t.estado.prof.nick = 'Jogador1';
+  resolverNick({ ok: true, nick: 'Jogador1' });
+  await pausa();
+  assert.ok(t.log.intervalos.length > 0, 'ligou depois que o nick foi resolvido');
+  assert.ok(t.log.logs.some((l) => /auto ligado/.test(l)));
+});
+
+test('auditor resolve o nick e o auto entra em operação normalmente', async () => {
+  let chamadas = 0;
+  let t;
+  const auditor = {
+    garantirNick: async () => {
+      chamadas += 1;
+      t.estado.modalNick = false;
+      t.estado.prof = { nick: 'Jogador1' };
+      return { ok: true, nick: 'Jogador1' };
+    },
+  };
+  t = montar({
+    modalNick: true,
+    nickPendente: true,
+    auditor,
+    salvo: { ...TODOS_OFF, baus: true },
+  });
+  await pausa(); await pausa(); await pausa();
+  assert.equal(chamadas, 1);
+  assert.ok(t.log.leituras.includes('state'), 'depois do nick leu o state');
+  assert.deepEqual(t.log.mk, ['branco:3'], 'abriu os baús');
+  assert.ok(t.log.logs.some((l) => /auto ligado/.test(l)));
+  assert.ok(!t.log.logs.some((l) => /nick: /.test(l)), 'sem erro de nick no log');
+});
+
+test('auditor não consegue resolver o nick: auto fica adiado com erro claro e sem chamar a API', async () => {
+  let chamadas = 0;
+  const auditor = {
+    garantirNick: async () => {
+      chamadas += 1;
+      return { ok: false, erro: 'conta presa no nick: Esse nick não pode ser usado.' };
+    },
+  };
+  const t = montar({
+    modalNick: true,
+    nickPendente: true,
+    auditor,
+    timersParados: true,
+    salvo: { ...TODOS_OFF, baus: true },
+  });
+  await pausa(); await pausa();
+  assert.equal(chamadas, 1);
+  assert.equal(t.log.intervalos.length, 0, 'não ligou o auto');
+  assert.deepEqual(t.log.leituras, [], 'não leu state');
+  assert.deepEqual(t.log.mk, [], 'não abriu baús');
+  assert.ok(t.log.logs.some((l) => /nick: conta presa no nick/.test(l)), 'explicou o motivo no log');
+  assert.ok(t.log.timeouts.some((x) => x.ms === 4000), 'agendou nova tentativa');
+});
+
+test('auto já ligado: se a conta cair no modal de nick, o ciclo de baús para e chama o auditor sem ler state', async () => {
+  let chamadas = 0;
+  const auditor = {
+    garantirNick: async () => {
+      chamadas += 1;
+      return { ok: false, erro: 'conta presa no nick: recusado' };
+    },
+  };
+  const t = montar({ auditor, salvo: { ...TODOS_OFF, baus: true } });
+  await pausa(); await pausa();
+  assert.ok(t.log.leituras.includes('state'));
+  assert.deepEqual(t.log.mk, ['branco:3']);
+  t.log.leituras.length = 0;
+  t.log.mk.length = 0;
+  t.log.logs.length = 0;
+
+  t.estado.modalNick = true;
+  t.estado.prof = { nick: '' };
+  const cicloBaus = t.log.intervalos.find((x) => x.ms === 30000);
+  assert.ok(cicloBaus, 'ciclo de baús agendado');
+  cicloBaus.fn();
+  await pausa(); await pausa();
+  assert.equal(chamadas, 1, 'pediu ao auditor para resolver o nick');
+  assert.deepEqual(t.log.leituras, [], 'não leu state com nick pendente');
+  assert.deepEqual(t.log.mk, [], 'não abriu baús com nick pendente');
+  assert.ok(t.log.logs.some((l) => /nick: conta presa no nick/.test(l)));
+});
+
+test('baús sem VIP: abre um por vez (n=1), sem erro de vantagem VIP', async () => {
+  const t = montar({ vip: false, baus: { branco: 3, azul: 2, dourado: 0, vermelho: 0 }, salvo: { ...TODOS_OFF, baus: true } });
+  await pausa(); await pausa(); await pausa();
+  assert.deepEqual(t.log.mk, ['branco:1', 'branco:1', 'branco:1', 'azul:1', 'azul:1']);
+  assert.ok(!t.log.logs.some((l) => /ERRO|vantagem do VI/.test(l)), 'sem erro no log');
+});
+
+test('baús sem VIP: masmorra também abre um por vez', async () => {
+  const t = montar({ vip: false, baus: { branco: 0, azul: 0, dourado: 0, vermelho: 0 }, dchests: [{ c: 'azul', slot: 2 }, { c: 'azul', slot: 2 }], salvo: { ...TODOS_OFF, baus: true } });
+  await pausa(); await pausa(); await pausa();
+  assert.deepEqual(t.log.mk, ['azul:1@2', 'azul:1@2']);
+  assert.ok(!t.log.logs.some((l) => /ERRO|vantagem do VI/.test(l)));
+});
+
+test('baús com VIP: abre em lote (n = quantidade)', async () => {
+  const t = montar({ vip: true, baus: { branco: 3, azul: 2, dourado: 0, vermelho: 0 }, salvo: { ...TODOS_OFF, baus: true } });
+  await pausa(); await pausa(); await pausa();
+  assert.deepEqual(t.log.mk, ['branco:3', 'azul:2']);
+});
+
+test('baús: se vipOn não existe e servidor recusa lote, cai para unitário sem logar ERRO', async () => {
+  const t = montar({ vip: null, recusarMulti: true, baus: { branco: 3, azul: 0, dourado: 0, vermelho: 0 }, salvo: { ...TODOS_OFF, baus: true } });
+  await pausa(); await pausa(); await pausa();
+  assert.deepEqual(t.log.mk, ['branco:3', 'branco:1', 'branco:1', 'branco:1']);
+  assert.ok(!t.log.logs.some((l) => /ERRO|vantagem do VI/.test(l)));
 });

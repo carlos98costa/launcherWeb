@@ -161,6 +161,7 @@
     if (L.pausa && Date.now() < L.pausa) return 0;
     L.busy = true;
     try {
+      if (precisaResolverNick(V)) { if (!(await garantirContaPronta(V))) return 0; }
       var ate = CFG[L.ate], antes = L.candidatos(V, ate);
       if (!antes.length) return 0;
       try { acionarNoJogo(L.chg, L.act, ate); } catch (e) { say(L.titulo + ': ERRO ' + String(e && e.message).slice(0, 45)); return 0; }
@@ -189,39 +190,61 @@
   async function sweepBaus(V) {
     if (busyB) return; busyB = true;
     try {
+      if (precisaResolverNick(V)) { if (!(await garantirContaPronta(V))) return; }
       var uid = V.ACCT().user.uid, st = null;
       try { st = await V.read('state', uid); } catch (e) { say('state: ' + String(e && e.message).slice(0, 45)); return; }
       if (!st || !st.chests) { say('sem estado do servidor'); return; }
-      var tipos = ['branco', 'azul', 'dourado', 'vermelho'], total = 0, novos = 0, melhorR = -1, i, k, n, c, r, got, g, res, j, e0, kk, a;
+      /* abrir vários baús de uma vez é vantagem VIP: sem VIP o servidor só aceita 1 por chamada.
+         Se vipOn não existir, tenta em lote e cai para unitário se o servidor recusar. */
+      var vipBaus = true, semMulti = false;
+      try { if (typeof V.vipOn === 'function') vipBaus = !!V.vipOn(); } catch (e) {}
+      if (!vipBaus) semMulti = true;
+      var tipos = ['branco', 'azul', 'dourado', 'vermelho'], total = 0, novos = 0, melhorR = -1, i, k, n, c, r, got, g, res, j, e0, kk, a, msg;
       for (i = 0; i < tipos.length; i++) {
         k = tipos[i]; n = st.chests[k] | 0; g = 0;
-        while (n > 0 && g++ < 8 && total < CFG.maxPorCiclo) {
-          c = Math.min(200, n);
+        while (n > 0 && total < CFG.maxPorCiclo) {
+          if (g++ >= (semMulti ? CFG.maxPorCiclo : 8)) break;
+          c = semMulti ? 1 : Math.min(200, n);
           try {
             r = await V.mkCall('chest', { k: k, n: c, key: 'auto' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
-            res = r.res || []; got = res.length; total += got; n -= got;
-            for (j = 0; j < res.length; j++) {
-              e0 = res[j];
-              if (e0 && !e0.sold) { novos++; if (e0.obj && e0.obj.r > melhorR) melhorR = e0.obj.r; }
-            }
-            if (!got) { say(k + ': servidor liberou 0'); break; }
-          } catch (e) { say(k + ': ERRO ' + String(e && e.message).slice(0, 45)); break; }
+          } catch (e) {
+            msg = String(e && e.message || '');
+            if (c > 1 && /vantagem do VI/.test(msg)) { semMulti = true; continue; }
+            say(k + ': ERRO ' + msg.slice(0, 45)); break;
+          }
+          res = r.res || []; got = res.length; total += got; n -= got;
+          for (j = 0; j < res.length; j++) {
+            e0 = res[j];
+            if (e0 && !e0.sold) { novos++; if (e0.obj && e0.obj.r > melhorR) melhorR = e0.obj.r; }
+          }
+          if (!got) { say(k + ': servidor liberou 0'); break; }
           await wait(CFG.gapMs);
         }
         if ((st.chests[k] | 0) > 0 && n < (st.chests[k] | 0)) say(k + ': +' + ((st.chests[k] | 0) - n));
       }
       var dch = V.S().dchests || [], dc = {};
       for (i = 0; i < dch.length; i++) { kk = dch[i].c + ':' + dch[i].slot; dc[kk] = (dc[kk] || 0) + 1; }
-      var ks = Object.keys(dc);
+      var ks = Object.keys(dc), dn, dg, dgot;
       for (i = 0; i < ks.length; i++) {
         a = ks[i].split(':');
-        try {
-          r = await V.mkCall('chest', { k: a[0], slot: a[1], n: dc[ks[i]], key: 'autod' + Date.now().toString(36) });
+        dn = dc[ks[i]]; dgot = 0; dg = 0;
+        while (dn > 0 && total < CFG.maxPorCiclo) {
+          if (dg++ >= (semMulti ? CFG.maxPorCiclo : 8)) break;
+          c = semMulti ? 1 : Math.min(200, dn);
+          try {
+            r = await V.mkCall('chest', { k: a[0], slot: a[1], n: c, key: 'autod' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+          } catch (e) {
+            msg = String(e && e.message || '');
+            if (c > 1 && /vantagem do VI/.test(msg)) { semMulti = true; continue; }
+            say('masm ' + ks[i] + ': ' + msg.slice(0, 40)); break;
+          }
           res = r.res || [];
+          total += res.length; dgot += res.length; dn -= res.length;
           for (j = 0; j < res.length; j++) { e0 = res[j]; if (e0 && !e0.sold) { novos++; if (e0.obj && e0.obj.r > melhorR) melhorR = e0.obj.r; } }
+          if (!res.length) break;
           say('masm ' + ks[i] + ': +' + res.length);
-        } catch (e) { say('masm ' + ks[i] + ': ' + String(e && e.message).slice(0, 40)); }
-        await wait(CFG.gapMs);
+          await wait(CFG.gapMs);
+        }
       }
       if (total > 0) {
         try { await V.mkSync(); } catch (e) {}
@@ -240,6 +263,7 @@
   async function sweepOvos(V) {
     if (busyO) return; busyO = true;
     try {
+      if (precisaResolverNick(V)) { if (!(await garantirContaPronta(V))) return; }
       var r = null;
       try { r = await V.rkCall('pt', { op: 'me' }); } catch (e) { say('ovos: ' + String(e && e.message).slice(0, 40)); return; }
       var p = r && r.pt; if (!p) return;
@@ -384,6 +408,7 @@
   async function sweepRotina(V) {
     if (busyR) return; busyR = true;
     try {
+      if (precisaResolverNick(V)) { if (!(await garantirContaPronta(V))) return; }
       if (CFG.diario) await sweepDiario(V);
       var cartas = 0, cupons = 0;
       if (CFG.cupons) cupons = await sweepCupons(V);
@@ -394,9 +419,55 @@
   }
 
   /* ---------- 6. piloto ---------- */
+  /** só roda em conta de verdade: prévia local (uid "local") não tem servidor */
+  function contaReal(V) {
+    if (!V || !V.ACCT) return false;
+    var a = V.ACCT() || {};
+    var u = a.user;
+    if (!u || !u.uid) return false;
+    if (String(u.uid) === 'local' || u.provider === 'local' || a.mode === 'local') return false;
+    return true;
+  }
+  /* ---------- tela de nick: não fala com o servidor enquanto a conta não tem nick ---------- */
+  function precisaResolverNick(V) {
+    try {
+      if (document && typeof document.querySelector === 'function') {
+        if (document.querySelector('#modalBox.m-nick') || document.querySelector('#nickF')) return true;
+      }
+      var s = V && typeof V.S === 'function' ? V.S() : null;
+      if (s && s.prof && !String(s.prof.nick || '').trim()) return true;
+      if (V && V.ACCT) {
+        var a = V.ACCT() || {}, u = a.user;
+        if (u && u.uid && String(u.uid) !== 'local' && u.provider !== 'local' && a.mode !== 'local' && !s) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  async function garantirContaPronta(V) {
+    if (!precisaResolverNick(V)) return true;
+    var A = window.__viAuditor;
+    if (A && typeof A.garantirNick === 'function') {
+      try {
+        var r = await A.garantirNick();
+        if (r && r.ok) {
+          if (!precisaResolverNick(V)) return true;
+          say('nick: o jogo ainda não confirmou o nick da conta');
+          return false;
+        }
+        say('nick: ' + String((r && r.erro) || 'não consegui resolver o nick da conta').slice(0, 70));
+        return false;
+      } catch (e) {
+        say('nick: ' + String((e && e.message) || e).slice(0, 70));
+        return false;
+      }
+    }
+    say('nick: conta ainda sem nick; aguardando o jogo liberar');
+    return false;
+  }
   function ligar() {
     var V = window.__VI;
-    if (!V || !V.ACCT || !V.ACCT().user) return false;
+    if (!contaReal(V)) return false;
+    if (precisaResolverNick(V)) return false;   // sem nick o servidor recusa o state
     say('auto ligado · de ' + Math.round(CFG.cicloMs / 1000) + ' em ' + Math.round(CFG.cicloMs / 1000) + ' s');
     setInterval(function () { if (!CFG.off && CFG.baus) sweepBaus(V); }, CFG.cicloMs);
     setInterval(function () { if (!CFG.off && (CFG.ovos || CFG.incubadora)) sweepOvos(V); }, CFG.ovoMs);
@@ -408,5 +479,29 @@
     setTimeout(function () { if (!CFG.off && (CFG.ovos || CFG.incubadora)) sweepOvos(V); }, 6000);
     return true;
   }
-  (function tenta() { montarPainel(); if (!ligar()) setTimeout(tenta, 800); })();
+  (function tenta() {
+    montarPainel();
+    var V = window.__VI;
+    // conta presa na tela "Escolha seu nick": resolve primeiro; sem nick o servidor recusa o state
+    if (contaReal(V) && precisaResolverNick(V)) {
+      var A = window.__viAuditor;
+      if (A && typeof A.garantirNick === 'function' && !tenta.busyNick) {
+        tenta.busyNick = true;
+        Promise.resolve().then(function () { return A.garantirNick(); }).then(function (r) {
+          tenta.busyNick = false;
+          if (r && r.ok && !precisaResolverNick(V)) { if (!ligar()) setTimeout(tenta, 800); }
+          else {
+            say('nick: ' + String((r && r.erro) || 'conta sem nick; auto adiado').slice(0, 70));
+            setTimeout(tenta, 4000);
+          }
+        }, function (e) {
+          tenta.busyNick = false;
+          say('nick: ' + String((e && e.message) || e).slice(0, 70));
+          setTimeout(tenta, 4000);
+        });
+        return;
+      }
+    }
+    if (!ligar()) setTimeout(tenta, 800);
+  })();
 })();

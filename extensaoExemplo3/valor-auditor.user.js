@@ -366,6 +366,18 @@
   var ATRIBUTO_ROTULO = { atk: 'Ataque', def: 'Defesa', as: 'Vel. Ataque', ms: 'Movimento', crit: 'Crítico', sup: 'Suporte' };
   var ATRIBUTO_CURTO = { atk: 'ATQ', def: 'DEF', as: 'VAT', ms: 'VMO', crit: 'CRT', sup: 'SUP' };
 
+  /** a aba está no modo prévia local do jogo (sem conta de verdade)? */
+  function emPreviaLocal() {
+    try {
+      var V = window.__VI;
+      if (!V || !V.ACCT) return false;
+      var a = V.ACCT() || {};
+      if (a.mode === 'local') return true;
+      var u = a.user;
+      return !!(u && (String(u.uid) === 'local' || u.provider === 'local'));
+    } catch (e) { return false; }
+  }
+
   /** todos os saves presentes nesta aba (o mais recente primeiro) */
   function lerSaves() {
     var achados = [], i, chave, m, bruto, uid;
@@ -374,6 +386,8 @@
       m = /^valor-idle-save-v1:([^:]+)$/.exec(chave);
       if (!m) continue;
       uid = m[1];
+      // save de prévia local (uid "local") não é conta: nunca pode valer como sessão
+      if (!uid || uid === 'local') continue;
       try { bruto = JSON.parse(localStorage.getItem(chave) || 'null'); } catch (e) { bruto = null; }
       if (!bruto || typeof bruto !== 'object') continue;
       achados.push({
@@ -1218,7 +1232,7 @@
    * jogo liga os eventos), então um clique único cedo demais não faz nada e o painel nunca abre.
    */
   async function abrirPainel(seletorBotao, classe, pronto, tentativas, mensagem) {
-    var i, botao, tela;
+    var i, botao, tela, fechouAlheio;
     for (i = 0; i <= tentativas; i++) {
       checarParada();
       if (caixaVisivel(classe) && (!pronto || pronto())) return;
@@ -1228,28 +1242,295 @@
         if (aviso) throw new Error('Inventário cheio: ' + String(aviso.textContent || '').trim());
       }
       if (i === tentativas) break;
-      if (i % 10 === 0) {
-        // Um modal alheio (ex.: recompensa offline) pode impedir a abertura do painel pedido.
-        if (modalAberto() && !caixaVisivel(classe)) { fecharModais(); await wait(400); }
+      // Um modal alheio (boas-vindas, recompensa offline, notícias…) impede o HUD de abrir o
+      // painel pedido. Fecha assim que aparece (antes só tentava a cada 10 voltas — 2,5 s).
+      fechouAlheio = false;
+      if (modalAberto() && !caixaVisivel(classe)) {
+        fecharModais();
+        await wait(350);
+        fechouAlheio = true;
+      }
+      if (i % 10 === 0 || fechouAlheio) {
         botao = document.querySelector(seletorBotao);
         if (botao && !caixaVisivel(classe)) { try { botao.click(); } catch (e) {} }
       }
       await wait(250);
     }
     var caixa = document.getElementById('modalBox');
+    var estadoPainel = modalAberto()
+      ? 'aberto: ' + (caixa ? (String(caixa.className || '').trim() || 'vazio') : 'sem #modalBox')
+      : 'nenhum modal aberto';
     tela = ' (botão ' + (document.querySelector(seletorBotao) ? 'existe' : 'ausente') +
-      ', painel: ' + (caixa ? String(caixa.className || '').trim() || 'vazio' : 'sem #modalBox') + ')';
+      ', painel: ' + estadoPainel + ')';
     throw new Error(mensagem + tela);
   }
   function fecharModais() {
-    var b = document.querySelector('.modal-box [data-act="closeModal"]') || document.querySelector('#modalBox [data-act="closeModal"]');
-    if (b) { try { b.click(); } catch (e) {} }
+    var seletores = [
+      '#modalBox [data-act="closeModal"]',
+      '.modal-box [data-act="closeModal"]',
+      '#modal [data-act="closeModal"]',
+      '#modalBox .mclose',
+      '#modal .mclose'
+    ];
+    var i, b;
+    for (i = 0; i < seletores.length; i++) {
+      b = document.querySelector(seletores[i]);
+      if (b) { try { b.click(); } catch (e) {} return true; }
+    }
+    // sem botão de fechar (ou DOM mínimo de teste): tenta a tecla Esc, que o jogo também ouve
+    try {
+      if (typeof document.dispatchEvent === 'function' && typeof KeyboardEvent === 'function') {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true }));
+      }
+    } catch (e2) {}
+    return false;
   }
   /** há algum painel (modal) aberto agora? o jogo esconde a camada #modal com .hidden */
   function modalAberto() {
     var camada = document.getElementById('modal');
     if (!camada || !camada.classList) return false;
     return !camada.classList.contains('hidden') && !!document.getElementById('modalBox');
+  }
+  /* ---------- tela "Escolha seu nick" ----------
+     Depois do login o jogo pode abrir #modalBox.m-nick (form#nickF). Enquanto o nick
+     não existe o perfil/servidor recusa as chamadas ("Missing or insufficient permissions").
+     Aqui o auditor sai dessa tela sozinho: aproveita um nick que já exista no servidor,
+     ou preenche e envia candidatos válidos até o jogo confirmar. */
+  function estadoNick() {
+    try {
+      var V = window.__VI;
+      if (!V || typeof V.S !== 'function') return { temS: false, temProf: false, nick: '' };
+      var s = V.S();
+      if (!s || typeof s !== 'object') return { temS: false, temProf: false, nick: '' };
+      var prof = s.prof && typeof s.prof === 'object' ? s.prof : null;
+      return { temS: true, temProf: !!prof, nick: prof ? String(prof.nick || '').trim() : '' };
+    } catch (e) { return { temS: false, temProf: false, nick: '' }; }
+  }
+  function formNickAberto() {
+    var box = document.querySelector('#modalBox.m-nick');
+    var f = document.getElementById('nickF') || document.querySelector('#modalBox.m-nick #nickF');
+    if (!box && !f) return null;
+    var camada = document.getElementById('modal');
+    if (camada && camada.classList && camada.classList.contains('hidden') && !f) return null;
+    return f || box;
+  }
+  function aplicarNickNoJogo(nick, V) {
+    try {
+      var s = V && typeof V.S === 'function' ? V.S() : null;
+      if (s) { if (!s.prof) s.prof = {}; s.prof.nick = nick; }
+      var a = V && V.ACCT ? V.ACCT() : null;
+      if (a && a.user) a.user.name = nick;
+      if (V && typeof V.saveLocal === 'function') { try { V.saveLocal(); } catch (e1) {} }
+      if (V && typeof V.renderAcct === 'function') { try { V.renderAcct(); } catch (e2) {} }
+    } catch (e3) {}
+  }
+  async function fecharModalNick(V) {
+    try {
+      if (V && typeof V.closeModal === 'function') V.closeModal();
+      else fecharModais();
+    } catch (e) { try { fecharModais(); } catch (e2) {} }
+    for (var i = 0; i < 12; i++) {
+      await wait(150);
+      var aberto = formNickAberto();
+      if (!aberto) {
+        var est = estadoNick();
+        if (est.nick || !est.temS) return true;
+      }
+    }
+    return false;
+  }
+  function candidatosDeNick() {
+    var V = window.__VI || {};
+    var a = {};
+    try { a = (V.ACCT && V.ACCT()) || {}; } catch (e) {}
+    var u = a.user || {};
+    var lista = [];
+    function add(n) {
+      n = String(n || '').trim();
+      if (!n || lista.indexOf(n) >= 0) return;
+      if (!nickValido(n)) return;
+      if (typeof V.nickNewCheck === 'function') {
+        try { if (V.nickNewCheck(n)) return; } catch (e) {}
+      }
+      lista.push(n);
+    }
+    var f = formNickAberto();
+    var campo = f && f.querySelector ? f.querySelector('input[name="nick"]') : null;
+    if (campo && campo.value) add(campo.value);
+    if (typeof V.nickSuggest === 'function') {
+      try { add(V.nickSuggest(u.name || u.email || '')); } catch (e) {}
+    }
+    var base = String(u.email || u.name || 'jogador').split('@')[0].replace(/[^A-Za-z0-9_]/g, '').slice(0, 8);
+    if (base.length < 3) base = 'jogador';
+    base = base.charAt(0).toUpperCase() + base.slice(1);
+    for (var i = 0; i < 12 && lista.length < 6; i++) {
+      add(base + String(100 + Math.floor(Math.random() * 9900)));
+    }
+    return lista;
+  }
+  async function submeterNick(form, nick) {
+    var input = form.querySelector ? form.querySelector('input[name="nick"]') : null;
+    if (!input) return { ok: false, erro: 'formulário de nick sem campo' };
+    try { input.focus(); } catch (e0) {}
+    input.value = nick;
+    try {
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (e1) {}
+    var botao = form.querySelector ? form.querySelector('button[type="submit"], button') : null;
+    try {
+      if (botao && !botao.disabled) botao.click();
+      else if (typeof form.requestSubmit === 'function') form.requestSubmit();
+      else if (typeof form.dispatchEvent === 'function') form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    } catch (e2) {}
+    for (var i = 0; i < 40; i++) {
+      await wait(250);
+      var aberto = formNickAberto();
+      if (!aberto) {
+        var est = estadoNick();
+        if (est.nick) return { ok: true, nick: est.nick };
+        if (!est.temS) return { ok: true, nick: nick };
+        // o jogo fechou o modal sem nick: o callback dele reabre o pedido; espera para não dar sucesso falso
+        await wait(350);
+        if (!formNickAberto()) continue;
+        return { ok: false, erro: 'o jogo não confirmou o nick' };
+      }
+      var err = document.getElementById('nickErr');
+      var txt = err ? String(err.textContent || '').trim() : '';
+      var btn = aberto.querySelector ? aberto.querySelector('button[type="submit"], button') : null;
+      if (txt && (!btn || !btn.disabled) && !(input && input.disabled)) return { ok: false, erro: txt };
+    }
+    return { ok: false, erro: 'o jogo não respondeu ao nick' };
+  }
+  async function executarGarantirNick() {
+    try {
+      var est = estadoNick();
+      var form = formNickAberto();
+      if (est.nick && !form) return { ok: true, nick: est.nick };
+      if (emPreviaLocal()) return { ok: false, erro: 'a conta está em prévia local (não logada)', previaLocal: true };
+      var V = window.__VI || {};
+      var a = {};
+      try { a = (V.ACCT && V.ACCT()) || {}; } catch (e0) {}
+      var u = a.user || {};
+      var temConta = !!(u && u.uid && a.mode !== 'local' && String(u.uid) !== 'local' && u.provider !== 'local');
+      if (!temConta && !form) return { ok: true, nick: est.nick };
+      var entraNoJogo = function () {
+        try { var s = V.S ? V.S() : null; return !!(s && typeof s === 'object'); } catch (e) { return false; }
+      };
+      // logado na tela inicial S1 (botão JOGAR): entra no jogo para o nick ser pedido.
+      // Se a S1 responder "Não deu para carregar seu progresso agora" (falha transitória
+      // de nuvem/selo), o jogo volta para welcome com o botão JOGAR liberado: insiste
+      // algumas vezes antes de desistir, em vez de fechar a conta na primeira falha.
+      if (temConta && !form && !est.temS) {
+        var inicioS1 = Date.now();
+        var limiteS1Ms = 120000;
+        var tentativasS1 = 3;      // total de cliques em JOGAR (1 + 2 retries)
+        var errosS1 = 0;
+        var erroS1Pendente = false;
+        var esperaClique = 0;      // ticks de 500 ms antes de clicar de novo após o erro
+        var esperaAposClique = 0;  // ticks de 500 ms para o jogo reagir ao clique
+        var clicouEntrar = false;
+        while (Date.now() - inicioS1 < limiteS1Ms) {
+          if (formNickAberto()) break;
+          if (entraNoJogo() || estadoNick().nick) break;
+          var travada = limiteDeRede();
+          if (travada) return { ok: false, erro: travada, limiteRede: true };
+          var msgEl = document.querySelector('#title .s1c-msg');
+          var msgTxt = msgEl ? String(msgEl.textContent || '').trim() : '';
+          var viuErroS1 = !!(msgTxt && /n[ãa]o deu para carregar seu progresso|confira a internet/i.test(msgTxt));
+          var title = document.getElementById('title');
+          var busy = !!(title && title.classList && title.classList.contains('busy'));
+          var entrar = document.querySelector('#title [data-ti="enter"], #title .s1c-go, #title [data-ti="play"]');
+          if (viuErroS1) {
+            if (!erroS1Pendente && esperaAposClique <= 0) {
+              erroS1Pendente = true;
+              errosS1 += 1;
+              if (errosS1 >= tentativasS1) {
+                return { ok: false, erro: 'não deu para carregar o progresso na tela inicial: ' + msgTxt.slice(0, 140) };
+              }
+              out('S1 não carregou o progresso; tentando entrar de novo (' + errosS1 + '/' + (tentativasS1 - 1) + ')');
+              esperaClique = 2;
+            }
+            if (erroS1Pendente && entrar && !entrar.disabled && !busy && esperaClique <= 0) {
+              erroS1Pendente = false;
+              esperaAposClique = 3;
+              if (!clicouEntrar) { clicouEntrar = true; out('entrando no jogo…'); }
+              try { entrar.click(); } catch (e1) {}
+            }
+          } else if (entrar && !entrar.disabled && !busy && esperaAposClique <= 0) {
+            esperaAposClique = 3;
+            if (!clicouEntrar) { clicouEntrar = true; out('entrando no jogo…'); }
+            try { entrar.click(); } catch (e1) {}
+          }
+          if (esperaClique > 0) esperaClique--;
+          if (esperaAposClique > 0) esperaAposClique--;
+          await wait(500);
+        }
+      }
+      // o jogo abriu, mas o perfil só é preenchido depois do nickMine (assíncrono): espera o modal
+      est = estadoNick();
+      if (temConta && !form && est.temS && !est.nick) {
+        for (var w = 0; w < 40 && !formNickAberto() && !estadoNick().nick; w++) await wait(250);
+      }
+      form = formNickAberto();
+      est = estadoNick();
+      if (!form) {
+        if (est.nick) return { ok: true, nick: est.nick };
+        if (temConta && !est.temS) return { ok: false, erro: 'o jogo ficou na tela inicial e não abriu para resolver o nick' };
+        if (temConta) return { ok: false, erro: 'a conta está sem nick e o jogo não abriu o pedido de nick' };
+        return { ok: true, nick: est.nick };
+      }
+      // 1) a conta pode já ter nick no servidor (nickMine)
+      if (typeof V.nickMine === 'function') {
+        var meu = null;
+        try {
+          meu = await Promise.race([
+            Promise.resolve(V.nickMine()),
+            new Promise(function (res) { setTimeout(function () { res(null); }, 9000); })
+          ]);
+        } catch (eM) {}
+        if (meu && nickValido(meu)) {
+          aplicarNickNoJogo(meu, V);
+          if (await fecharModalNick(V)) {
+            out('nick do servidor recuperado: ' + meu);
+            return { ok: true, nick: meu };
+          }
+        }
+      }
+      // 2) preenche e envia candidatos válidos até o jogo confirmar
+      var cands = candidatosDeNick();
+      if (!cands.length) return { ok: false, erro: 'não consegui gerar um nick válido' };
+      var ultimoErro = '';
+      for (var c = 0; c < cands.length; c++) {
+        form = formNickAberto();
+        if (!form && estadoNick().nick) return { ok: true, nick: estadoNick().nick };
+        if (!form) break;
+        var res = await submeterNick(form, cands[c]);
+        if (res.ok) {
+          var finalNick = estadoNick().nick || res.nick;
+          out('nick resolvido: ' + finalNick);
+          return { ok: true, nick: finalNick };
+        }
+        ultimoErro = res.erro || ultimoErro;
+        out('nick ' + cands[c] + ' recusado: ' + ultimoErro);
+        if (/internet|conex|agora/i.test(ultimoErro) && !/usado|pode ser usado|tente outro/i.test(ultimoErro)) await wait(1200);
+        await wait(300);
+      }
+      form = formNickAberto();
+      est = estadoNick();
+      if (!form && est.nick) return { ok: true, nick: est.nick };
+      return { ok: false, erro: 'conta presa no nick: ' + (ultimoErro || 'o jogo não confirmou o nick') };
+    } catch (e) {
+      return { ok: false, erro: 'falha ao resolver o nick: ' + String((e && e.message) || e) };
+    }
+  }
+  function garantirNick() {
+    if (window.__viNickEmCurso) return window.__viNickEmCurso;
+    var p = executarGarantirNick();
+    window.__viNickEmCurso = p;
+    var limpar = function () { if (window.__viNickEmCurso === p) window.__viNickEmCurso = null; };
+    p.then(limpar, limpar);
+    return p;
   }
   /**
    * O jogo recusa a conta nesta rede: a parede "LIMITE DE CONTAS NESTA REDE" (a rede já
@@ -1460,7 +1741,7 @@
    */
   async function abrirBausPelaApi(r) {
     var V = window.__VI;
-    if (!V || !V.mkCall || !V.ACCT || !V.ACCT().user) return false;
+    if (!V || !V.mkCall || !V.ACCT || !V.ACCT().user || emPreviaLocal()) return false;
     var st = await V.read('state', V.ACCT().user.uid);
     if (!st || !st.chests) { r.baus.aviso = 'sem estado de baús do servidor'; return true; }
     var tipos = ['branco', 'azul', 'dourado', 'vermelho'];
@@ -1511,9 +1792,10 @@
   /** o __VI nasce com o jogo e o usuário logado só depois: espera um pouco antes de desistir da API */
   function apiProntaParaBaus() {
     var V = window.__VI;
-    return !!(V && V.mkCall && V.ACCT && V.ACCT().user);
+    return !!(V && V.mkCall && V.ACCT && V.ACCT().user && !emPreviaLocal());
   }
   async function abrirBaus(r) {
+    if (emPreviaLocal()) throw new Error('a conta está em prévia local (não logada); baús cancelados');
     try {
       if (!apiProntaParaBaus()) {
         await esperarQue(apiProntaParaBaus, 30, 500, null);          // até ~15 s
@@ -1524,6 +1806,22 @@
     } catch (eApi) {
       if (pararPedido()) throw eApi;
       out('baús: API falhou (' + String((eApi && eApi.message) || eApi).slice(0, 60) + ') — tento pela tela');
+    }
+    // Sem baú nenhum o HUD não abre modal (openNextChest desiste antes): não adianta esperar 40 s.
+    var Vs = window.__VI;
+    if (Vs && typeof Vs.S === 'function') {
+      try {
+        var stS = Vs.S() || {};
+        if (stS.chests && typeof stS.chests === 'object') {
+          var totalS = 0, kS;
+          for (kS in stS.chests) if (Object.prototype.hasOwnProperty.call(stS.chests, kS)) totalS += Number(stS.chests[kS]) || 0;
+          if (!totalS && !(stS.dchests && stS.dchests.length)) {
+            r.baus.restantes = 0;
+            out('baús: nenhum baú para abrir');
+            return;
+          }
+        }
+      } catch (eS) {}
     }
     var abre = document.querySelector('[data-act="hudChest"]') || document.querySelector('#tabs [data-act="tab"][data-tab="baus"]');
     if (!abre) throw new Error('não achei o botão de baús nesta tela');
@@ -1631,8 +1929,12 @@
     coletaDomAtiva = true;
     limparParada();                              // cada rodada começa limpa
     try {
+      if (emPreviaLocal()) throw new Error('a conta está em prévia local (não logada); coleta cancelada');
       var travadaLimite = limiteDeRede();
       if (travadaLimite) { r.limiteRede = true; r.fase = 'limite de rede'; throw new Error(travadaLimite); }
+      r.fase = 'nick';
+      var nickOk = await garantirNick();
+      if (!nickOk || !nickOk.ok) throw new Error((nickOk && nickOk.erro) || 'a conta está sem nick; coleta cancelada');
       /* Cupons PRIMEIRO: o prêmio do resgate chega como CARTA no Correio, então a caixa
          tem de ser lida depois do resgate — rodando por último, a carta ficava parada
          até a próxima passada e a conta parecia não ter recebido nada. */
@@ -1662,7 +1964,8 @@
       if (pararPedido()) { r.parou = 'pedido do painel'; r.avisoParada = msgErro; } else { r.erro = msgErro; }
     } finally {
       coletaDomAtiva = false;
-      try { fecharModais(); } catch (e2) {}
+      // se a conta ficou presa no pedido de nick, deixa o modal aberto para o usuário ver o motivo
+      if (!formNickAberto()) { try { fecharModais(); } catch (e2) {} }
       r.em = Date.now();
       r.resumo = (r.correio.pegas ? r.correio.pegas + ' carta(s)' : 'sem cartas') + ' · ' +
         r.baus.abertos + ' baú(s)' + (r.baus.parou ? ' (' + r.baus.parou + ')' : '') +
@@ -1676,6 +1979,8 @@
   window.__viAuditor = {
     /** cuida da conta na tela: pega o Correio, abre os baús e (se pedido) resgata cupons */
     cuidarDaConta: cuidarDaConta,
+    /** sai da tela "Escolha seu nick" (entra no jogo, usa nick existente ou envia um novo) */
+    garantirNick: garantirNick,
     coletarCorreio: coletarCorreio,
     abrirBaus: abrirBaus,
     /** o painel liga isto para o auditor largar o que está fazendo (botão "Parar fila") */
@@ -1719,6 +2024,15 @@
      */
     auditarAgora: async function (uidPedido) {
       limparParada();                            // um "parar" antigo não pode abortar esta leitura
+      if (emPreviaLocal()) return { erro: 'a conta está em prévia local (não logada); auditoria cancelada', codigo: 'previa-local', status: 'sem conta' };
+      try {
+        var nickOk = await garantirNick();
+        if (!nickOk || !nickOk.ok) {
+          return { erro: (nickOk && nickOk.erro) || 'a conta está sem nick; auditoria cancelada', codigo: 'sem-nick', status: 'sem nick' };
+        }
+      } catch (eNick) {
+        return { erro: 'nick: ' + ((eNick && eNick.message) || eNick), codigo: 'sem-nick', status: 'sem nick' };
+      }
       var travada = limiteDeRede();
       if (travada) return { erro: travada, limiteRede: true, status: 'limite de rede' };
       var ficha = null;
@@ -1768,6 +2082,7 @@
      * ou { cupons, jaFeitos, email }.
      */
     resgatarCuponsAgora: async function (entrada) {
+      if (emPreviaLocal()) return { erro: 'a conta está em prévia local (não logada); cupons cancelados' };
       var travadaAqui = limiteDeRede();
       if (travadaAqui) return { erro: travadaAqui, limiteRede: true };
       var sessao = sessaoDaAba();
@@ -1800,5 +2115,6 @@
     },
     abrirPainel: function () { painel(); }
   };
+  window.__viGarantirNick = garantirNick;
 
 })();

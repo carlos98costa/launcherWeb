@@ -98,6 +98,7 @@
 
   const CATEGORIAS = { boa: 'Boa', ruim: 'Ruim', parcial: 'Parcial', pendente: 'Sem veredito', limite: 'Limite de rede', falha: 'Falhou' };
   const RARIDADE = { 5: 'Mítico', 6: 'Supremo' };
+  let animouResumo = false; // cards de resumo entram com stagger só no primeiro desenho
 
   /* ------------------------------ DOM ------------------------------ */
 
@@ -125,7 +126,7 @@
   function toast(mensagem, tipo = 'ok') {
     let caixa = document.getElementById('auditToast');
     if (!caixa) {
-      caixa = h('div', { id: 'auditToast', class: 'audit-toast' });
+      caixa = h('div', { id: 'auditToast', class: 'audit-toast', role: 'status' });
       document.body.appendChild(caixa);
     }
     caixa.textContent = mensagem;
@@ -433,6 +434,11 @@
       cartoes.push(cartaoConta('limite de rede', fmtNum(dados.limites), 'a rede já tem 4 contas', 'muted'));
     }
 
+    if (!animouResumo) {
+      animouResumo = true;
+      el.stats.classList.add('animar');
+      setTimeout(() => el.stats.classList.remove('animar'), 1000);
+    }
     el.stats.replaceChildren(...cartoes);
 
     const partes = [];
@@ -935,15 +941,32 @@
   }
 
   function visaoAtual() {
-    return document.body.dataset.view === 'audit' ? 'audit' : 'grid';
+    const v = document.body.dataset.view;
+    return v === 'audit' || v === 'itens' || v === 'herois' ? v : 'grid';
   }
 
+  /** troca entre grade / painel de auditoria / página de itens / página de heróis (ver itens.js, herois.js) */
   function trocarVisao(destino) {
-    const alvo = destino === 'audit' ? 'audit' : 'grid';
+    const alvo = destino === 'audit' ? 'audit' : destino === 'itens' ? 'itens' : destino === 'herois' ? 'herois' : 'grid';
     document.body.dataset.view = alvo;
     auditView.hidden = alvo !== 'audit';
+    const viewItens = document.getElementById('itensView');
+    if (viewItens) viewItens.hidden = alvo !== 'itens';
+    const viewHerois = document.getElementById('heroisView');
+    if (viewHerois) viewHerois.hidden = alvo !== 'herois';
     btnAudit.classList.toggle('is-active', alvo === 'audit');
     btnAudit.setAttribute('aria-pressed', alvo === 'audit' ? 'true' : 'false');
+    const btnItens = document.getElementById('btnItens');
+    if (btnItens) {
+      btnItens.classList.toggle('is-active', alvo === 'itens');
+      btnItens.setAttribute('aria-pressed', alvo === 'itens' ? 'true' : 'false');
+    }
+    const btnHerois = document.getElementById('btnHerois');
+    if (btnHerois) {
+      btnHerois.classList.toggle('is-active', alvo === 'herois');
+      btnHerois.setAttribute('aria-pressed', alvo === 'herois' ? 'true' : 'false');
+    }
+    document.dispatchEvent(new CustomEvent('vi:view', { detail: { view: alvo } }));
 
     if (alvo === 'audit') {
       void carregar();
@@ -1045,39 +1068,66 @@
     return null;
   }
 
+  let filaContasEmUso = Promise.resolve();
+  /**
+   * Altera `contasEmUso` uma operação de cada vez: com contas em paralelo, duas
+   * gravações liam o mesmo mapa antigo e a última apagava a marcação da outra.
+   */
+  function alterarContasEmUso(mutador) {
+    const vez = filaContasEmUso.then(async () => {
+      const mapa = { ...contasEmUso() };
+      const proximo = mutador(mapa) || mapa;
+      config = await window.launcher.setConfig({ contasEmUso: proximo });
+      return contasEmUso();
+    });
+    filaContasEmUso = vez.catch((err) => {
+      console.warn('[auditoria] contasEmUso não gravou:', err && err.message);
+    });
+    return vez;
+  }
+
   async function gravarContasEmUso(proximo) {
-    config = await window.launcher.setConfig({ contasEmUso: proximo });
-    return contasEmUso();
+    return alterarContasEmUso(() => ({ ...proximo }));
   }
 
   async function marcarAba(aba, registro) {
-    const mapa = {
-      ...contasEmUso(),
-      [String(aba)]: { uid: registro.uid || '', email: registro.email || '', nick: registro.nick || '', desde: Date.now() },
-    };
-    return gravarContasEmUso(mapa);
+    return alterarContasEmUso((mapa) => {
+      mapa[String(aba)] = { uid: registro.uid || '', email: registro.email || '', nick: registro.nick || '', desde: Date.now() };
+      return mapa;
+    });
   }
 
   async function liberarAba(aba) {
-    const mapa = { ...contasEmUso() };
-    delete mapa[String(aba)];
-    return gravarContasEmUso(mapa);
+    return alterarContasEmUso((mapa) => {
+      delete mapa[String(aba)];
+      return mapa;
+    });
   }
 
   /** primeira aba aberta que não está rodando nenhuma conta (nem reservada por outra) */
   function abaSemConta(ignorar = new Set()) {
+    const grade = window.__viGrade;
     const mapa = contasEmUso();
-    const abertas = window.__viGrade?.contasAbertas?.() || [];
-    const ocupadas = new Set([...Object.keys(mapa), ...estado.reservadas, ...ignorar].map(String));
-    return abertas.find((id) => !ocupadas.has(String(id))) ?? null;
+    const abertas = grade?.contasAbertas?.() || [];
+    const ocupadas = new Set([...Object.keys(mapa), ...estado.reservadas, ...(ignorar || [])].map(String));
+    // o config pode listar uma aba que acabou de ser fechada na grade; essa não serve
+    return abertas.find((id) => !ocupadas.has(String(id)) && (!grade?.panePorId || !!grade.panePorId(id))) ?? null;
   }
 
+  let filaReserva = Promise.resolve();
   /**
    * Reserva uma aba para uma conta: usa uma livre ou cria uma nova. A reserva é
    * marcada na hora (antes de qualquer await) para que duas contas em paralelo
-   * não peguem a mesma aba.
+   * não peguem a mesma aba; a fila também impede que outra conta pegue a aba
+   * recém-criada antes de ela ser marcada como reservada.
    */
-  async function reservarAba(ignorar) {
+  function reservarAba(ignorar) {
+    const vez = filaReserva.then(() => reservarAbaAgora(ignorar));
+    filaReserva = vez.catch(() => {});
+    return vez;
+  }
+
+  async function reservarAbaAgora(ignorar) {
     const grade = window.__viGrade;
     if (!grade) throw new Error('a grade do launcher não respondeu');
     const livre = abaSemConta(ignorar);
@@ -1376,8 +1426,9 @@
    */
   const SONDAS_SESSAO = [
     '(window.__viAuditor && window.__viAuditor.sessao) ? window.__viAuditor.sessao() : null',
-    // reserva: alguns clientes antigos expunham __VI — se voltar a existir, também serve
-    '(function () { var V = window.__VI; if (!V || !V.ACCT || !V.ACCT().user) return null; return { uid: V.ACCT().user.uid }; })()',
+    // reserva: alguns clientes antigos expunham __VI — se voltar a existir, também serve;
+    // conta de prévia local (uid "local") não é conta de verdade e nunca vale como sessão
+    '(function () { var V = window.__VI; if (!V || !V.ACCT) return null; var A = V.ACCT(); var u = A && A.user; if (!u || !u.uid) return null; if (String(u.uid) === "local" || u.provider === "local" || A.mode === "local") return null; return { uid: u.uid }; })()',
   ];
 
   /**
@@ -1402,11 +1453,13 @@
     }
   }
 
+  const idDeContaReal = (uid) => !!uid && String(uid) !== 'local';
+
   async function sessaoDa(webview) {
     for (const sonda of SONDAS_SESSAO) {
       try {
         const achado = await webview.executeJavaScript(`(${sonda})`, true);
-        if (achado && achado.uid) return achado;
+        if (achado && idDeContaReal(achado.uid)) return achado;
       } catch (_) {}
     }
     return null;
@@ -1420,7 +1473,8 @@
       if (estado.fila && estado.fila.cancelar) throw new Error(MSG_PARADA);
       voltas += 1;
       const sessao = await sessaoDa(webview);
-      visto = sessao && sessao.uid ? sessao : visto;
+      // save de prévia local (uid "local") não conta como login: espera a conta de verdade
+      visto = sessao && idDeContaReal(sessao.uid) ? sessao : visto;
       if (visto && (!uidEsperado || visto.uid === uidEsperado)) return visto.uid;
       // não logou e a tela é a parede "LIMITE DE CONTAS NESTA REDE": nem espera o tempo todo
       if (!visto && voltas % 2 === 1) {
@@ -1430,7 +1484,20 @@
       await espera(1200);
     }
     // logou com outra conta da esperada: devolve o que existe para o chamador decidir
-    return visto ? visto.uid : null;
+    return visto && idDeContaReal(visto.uid) ? visto.uid : null;
+  }
+
+  /** garante que a aba saiu da tela "Escolha seu nick" antes de ler o save ou operar a conta */
+  async function garantirNickNaAba(webview) {
+    try {
+      const r = await webview.executeJavaScript(
+        '(window.__viAuditor && window.__viAuditor.garantirNick) ? window.__viAuditor.garantirNick() : { ok: true }',
+        true,
+      );
+      return r && typeof r === 'object' ? r : { ok: true };
+    } catch (_) {
+      return { ok: true };
+    }
   }
 
   /** uma leitura do save da conta pedida (uid) — sem uid, o save mais recente da aba */
@@ -1523,7 +1590,7 @@
       if (!webview || !/valoridle\.com\.br/.test(urlDaAba(webview))) continue;
       let temSave;
       try { temSave = await webview.executeJavaScript(SONDAS_SESSAO[0], true); } catch (_) { continue; }
-      if (!temSave?.uid) continue;
+      if (!temSave?.uid || !idDeContaReal(temSave.uid)) continue;
       ocupadas.add(aba);
       if (!uid || encontrada != null) continue;
       let salvo = temSave;
@@ -1568,7 +1635,12 @@
     let captura = null;
     let webview = null;
     try {
-      const pane = grade.panePorId(aba);
+      // a aba pode ter acabado de ser criada/reajustada pela grade: espera o painel existir
+      let pane = grade.panePorId(aba);
+      for (let volta = 0; !pane && volta < 8; volta += 1) {
+        await espera(100);
+        pane = grade.panePorId(aba);
+      }
       if (!pane) throw new Error('não consegui preparar a aba ' + aba);
       webview = pane._webview;
       if (!webview) throw new Error('a aba ' + aba + ' não tem navegador');
@@ -1606,6 +1678,10 @@
         avisar?.(`atenção: a aba ${aba} logou como ${String(uid).slice(0, 8)}…, não ${String(registro.uid).slice(0, 8)}…`);
         throw new Error(`a aba ${aba} entrou em outra conta (${String(uid).slice(0, 8)}…), não nesta`);
       }
+
+      fase(diag, 'nick');
+      const nick = await ouParada(garantirNickNaAba(webview));
+      if (nick && nick.ok === false) throw new Error(nick.erro || 'a conta está sem nick; auditoria cancelada');
 
       fase(diag, 'lendo');
       const ficha = await ouParada(trabalho(webview, aba, uid));
@@ -2012,14 +2088,25 @@
 
   function injetarLogin(pane) {
     const pendente = pane._pendingLogin;
-    pane._pendingLogin = null;
     if (!pendente || !pane._webview || !pendente.email) return;
+    const wv = pane._webview;
+    let url = '';
+    try { url = typeof wv.getURL === 'function' ? (wv.getURL() || '') : ''; } catch (_) {}
+    if (!url) url = String(wv.src || '');
+    // dom-ready de about:blank/URL vazia não é o jogo: mantém o login pendente para a página certa
+    if (!/valoridle\.com\.br/.test(url)) return;
+    pane._pendingLogin = null;
+    const restaurar = () => {
+      if (!pane._pendingLogin) pane._pendingLogin = pendente;
+    };
     try {
-      void pane._webview.executeJavaScript(scriptLogin(pendente.email, pendente.pw), true).catch((err) => {
+      void wv.executeJavaScript(scriptLogin(pendente.email, pendente.pw), true).catch((err) => {
         console.warn('[auditoria] login não injetado:', err && err.message);
+        restaurar();
       });
     } catch (err) {
       console.warn('[auditoria] aba não aceitou o script:', err.message);
+      restaurar();
     }
   }
 
@@ -2032,51 +2119,300 @@
   /**
    * Preenche o formulário de login do jogo na própria página.
    * Silencioso por padrão; loga só no console da aba para diagnóstico.
+   *
+   * Armadilha conhecida: o formulário `form[data-f="login"]` da landing (S1) já existe
+   * no DOM enquanto o jogo ainda está em `loading` / `ACCT.mode === "local"`. Enviar
+   * nesse instante não loga: o jogo cria uma conta de prévia local (uid "local") e
+   * grava `valor-idle-preview-in` + `valor-idle-save-v1:local`. Por isso só enviamos
+   * depois que o Firebase está pronto (`mode === "firebase"`, fora de `busy`).
    */
   function scriptLogin(email, pw) {
     return `(() => {
   const ALVO = ${JSON.stringify(String(email || ''))};
   const SENHA = ${JSON.stringify(String(pw || ''))};
+  // uma injeção nova cancela a anterior (mesmo se o usuário trocou a senha ou a conta)
+  window.__viLoginSeq = (window.__viLoginSeq || 0) + 1;
+  const MINHA_VEZ = window.__viLoginSeq;
   const log = (...a) => console.log('[launcher:login]', ...a);
+  const LIMITE_MS = 65000;
+  const inicio = Date.now();
   const set = (el, valor) => {
     if (!el) return false;
-    el.focus();
+    try { el.focus(); } catch (_) {}
     el.value = valor;
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
     el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
     return true;
   };
-  const inicio = Date.now();
-  let enviado = false;
-  const tentar = () => {
-    if (Date.now() - inicio > 30000) { log('desisti: o formulário de login não apareceu'); return; }
-    const V = window.__VI;
-    const atual = V && V.ACCT && V.ACCT().user;
-    const mesmoEmail = atual && String(atual.email || '').toLowerCase() === ALVO.toLowerCase();
-    if (enviado) {
-      if (mesmoEmail) return log('logado como', ALVO);
-      return setTimeout(tentar, 600);
+  const acct = () => {
+    try {
+      const V = window.__VI;
+      const A = V && V.ACCT ? V.ACCT() : null;
+      return A && typeof A === 'object' ? A : null;
+    } catch (_) { return null; }
+  };
+  const mesmoEmail = (u) => !!u && String(u.email || '').trim().toLowerCase() === ALVO.toLowerCase();
+  const formUtilizavel = (form) => {
+    if (!form) return false;
+    const campos = form.querySelectorAll('input');
+    for (let i = 0; i < campos.length; i += 1) if (campos[i].disabled || campos[i].readOnly) return false;
+    if (form.offsetParent !== null) return true;
+    try { return form.getClientRects().length > 0; } catch (_) { return true; }
+  };
+  const acharForm = () => {
+    const forms = Array.prototype.slice.call(document.querySelectorAll('form[data-f="login"]'));
+    if (!forms.length) return null;
+    const s1 = document.querySelector('#title .ti-cta.s1c');
+    if (s1) {
+      const tab = s1.querySelector('[data-s1="log"]');
+      if (tab && tab.getAttribute('aria-selected') === 'false') { try { tab.click(); } catch (_) {} }
     }
-    if (mesmoEmail) return log('já estava logado como', ALVO);
-    const form = document.querySelector('form[data-f="login"]');
-    if (!form) {
-      if (atual) {
-        const sair = document.querySelector('[data-ti="switch"]');
-        if (sair) sair.click();
+    const visiveis = forms.filter(formUtilizavel);
+    if (visiveis.length) return visiveis[0];
+    return forms[0];
+  };
+  const msgDoJogo = () => {
+    const m = document.querySelector('#title .ti-msg, #tiPanel .ti-msg, #title .s1c-msg');
+    return m ? String(m.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 120) : '';
+  };
+  let enviado = false;
+  let ultimoDiag = 0;
+  // pós-login: entrar no jogo (S1 → JOGAR) e resolver a tela "Escolha seu nick"
+  let posIniciado = false, posUsaAuditor = false, posFim = false, entrarEm = 0, logouEntrada = false;
+  let inicioPos = 0, nickCands = null, nickIdx = 0, nickAtual = '', nickEnvioEm = 0, ultimoErroNick = '';
+  let errosS1 = 0, erroS1Pendente = false, podeEntrarEm = 0;
+  const sDoJogo = () => {
+    try {
+      const V = window.__VI;
+      return V && typeof V.S === 'function' ? V.S() : null;
+    } catch (_) { return null; }
+  };
+  const nickDoEstado = () => {
+    const s = sDoJogo();
+    return (s && s.prof && String(s.prof.nick || '').trim()) || '';
+  };
+  const modalNickAberto = () => {
+    const f = document.getElementById('nickF') ||
+      document.querySelector('#modalBox.m-nick #nickF') ||
+      document.querySelector('#modalBox.m-nick form');
+    if (!f) return null;
+    const camada = document.getElementById('modal');
+    if (camada && camada.classList && camada.classList.contains('hidden')) return null;
+    return f;
+  };
+  const jogoAberto = () => {
+    const s = sDoJogo();
+    return !!(s && typeof s === 'object');
+  };
+  const gerarCandsNick = () => {
+    const lista = [];
+    const add = (n) => {
+      n = String(n || '').trim();
+      if (!/^[A-Za-z0-9_]{3,16}$/.test(n)) return;
+      if (lista.indexOf(n) >= 0) return;
+      const V = window.__VI;
+      if (V && typeof V.nickNewCheck === 'function') {
+        try { if (V.nickNewCheck(n)) return; } catch (_) {}
+      }
+      lista.push(n);
+    };
+    const f0 = modalNickAberto();
+    const inp0 = f0 && f0.querySelector ? f0.querySelector('input[name="nick"]') : null;
+    if (inp0 && inp0.value) add(inp0.value);
+    const V = window.__VI;
+    const u = (acct() || {}).user || {};
+    if (V && typeof V.nickSuggest === 'function') {
+      try { add(V.nickSuggest(u.name || u.email || ALVO)); } catch (_) {}
+    }
+    let base = String(u.email || u.name || ALVO || 'jogador').split('@')[0].replace(/[^A-Za-z0-9_]/g, '').slice(0, 8);
+    if (base.length < 3) base = 'jogador';
+    base = base.charAt(0).toUpperCase() + base.slice(1);
+    for (let i = 0; i < 10 && lista.length < 5; i += 1) add(base + String(100 + Math.floor(Math.random() * 9900)));
+    return lista;
+  };
+  const passoPosLogin = () => {
+    if (posUsaAuditor || posFim) return;
+    const decorridoPos = Date.now() - inicioPos;
+    if (decorridoPos > 90000) {
+      posFim = true;
+      log('desisti: a conta ficou sem nick/entrada (' + Math.round(decorridoPos / 1000) + 's) · modalNick=' +
+        !!modalNickAberto() + ' · nick=' + (nickDoEstado() || 'nenhum') + ' · msg=' + (msgDoJogo() || 'nenhuma'));
+      return;
+    }
+    const form = modalNickAberto();
+    const nick = nickDoEstado();
+    if (nick && !form) { posFim = true; log('nick resolvido:', nick); return; }
+    if (form) {
+      if (!nickCands) { nickCands = gerarCandsNick(); nickIdx = 0; }
+      if (nickEnvioEm) {
+        const input0 = form.querySelector ? form.querySelector('input[name="nick"]') : null;
+        const botao0 = form.querySelector ? form.querySelector('button[type="submit"], button') : null;
+        const errEl = document.getElementById('nickErr');
+        const errTxt = errEl ? String(errEl.textContent || '').trim() : '';
+        const processando = !!(botao0 && botao0.disabled);
+        if (errTxt && !processando && !(input0 && input0.disabled)) {
+          ultimoErroNick = errTxt;
+          log('nick ' + nickAtual + ' recusado: ' + errTxt);
+          nickEnvioEm = 0; nickIdx += 1; nickAtual = '';
+        } else if (Date.now() - nickEnvioEm > 9000) {
+          ultimoErroNick = 'o jogo não respondeu ao nick';
+          log('nick ' + nickAtual + ': tempo esgotado');
+          nickEnvioEm = 0; nickIdx += 1; nickAtual = '';
+        }
+        return setTimeout(tentar, 300);
+      }
+      if (nickIdx >= nickCands.length) {
+        posFim = true;
+        log('desisti: o jogo recusou os nicks (' + (ultimoErroNick || 'sem detalhe') + ')');
+        return;
+      }
+      const input = form.querySelector ? form.querySelector('input[name="nick"]') : null;
+      if (!input) {
+        posFim = true;
+        log('desisti: formulário de nick sem campo de nick');
+        return;
+      }
+      const cand = nickCands[nickIdx];
+      set(input, cand);
+      nickAtual = cand;
+      const botao = form.querySelector ? form.querySelector('button[type="submit"], button') : null;
+      try {
+        if (botao && !botao.disabled) botao.click();
+        else if (typeof form.requestSubmit === 'function') form.requestSubmit();
+        else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      } catch (_) {}
+      nickEnvioEm = Date.now();
+      log('tentando nick', cand);
+      return setTimeout(tentar, 300);
+    }
+    if (nickEnvioEm) {
+      if (nick) { posFim = true; log('nick resolvido:', nick); return; }
+      if (Date.now() - nickEnvioEm > 9000) {
+        posFim = true;
+        log('desisti: o modal de nick fechou sem confirmar o nick');
+      }
+      return setTimeout(tentar, 300);
+    }
+    if (!jogoAberto()) {
+      const msgEl = document.querySelector('#title .s1c-msg');
+      const msgTxt = msgEl ? String(msgEl.textContent || '').trim() : '';
+      if (msgTxt && /n[ãa]o deu para carregar seu progresso|confira a internet/i.test(msgTxt)) {
+        const btnErro = document.querySelector('#title [data-ti="enter"], #title .s1c-go, #title [data-ti="play"]');
+        if (!erroS1Pendente && Date.now() >= podeEntrarEm) {
+          erroS1Pendente = true;
+          errosS1 += 1;
+          if (errosS1 >= 3) {
+            posFim = true;
+            log('desisti: o jogo não entrou — ' + msgTxt.slice(0, 140));
+            return;
+          }
+          log('S1 não carregou o progresso; tentando entrar de novo (' + errosS1 + '/2)');
+          podeEntrarEm = Date.now() + 1200;
+        }
+        if (erroS1Pendente && btnErro && !btnErro.disabled && Date.now() >= podeEntrarEm) {
+          erroS1Pendente = false;
+          entrarEm = Date.now();
+          podeEntrarEm = Date.now() + 1500;
+          try { btnErro.click(); } catch (_) {}
+          if (!logouEntrada) { logouEntrada = true; log('entrando no jogo…'); }
+        }
+        return setTimeout(tentar, 400);
+      }
+      if (Date.now() - entrarEm > 1500) {
+        entrarEm = Date.now();
+        const btn = document.querySelector('#title [data-ti="enter"], #title .s1c-go, #title [data-ti="play"]');
+        if (btn && !btn.disabled) {
+          try { btn.click(); } catch (_) {}
+          if (!logouEntrada) { logouEntrada = true; log('entrando no jogo…'); }
+        }
+      }
+    }
+    return setTimeout(tentar, 400);
+  };
+  const tentar = () => {
+    if (window.__viLoginSeq !== MINHA_VEZ) return;
+    const decorrido = Date.now() - inicio;
+    const A = acct();
+    const u = A && A.user;
+    const title = document.getElementById('title');
+    const classeTitle = title ? String(title.className || '') : '';
+    if (mesmoEmail(u)) {
+      if (!posIniciado) {
+        posIniciado = true;
+        inicioPos = Date.now();
+        log('logado como', ALVO);
+        if (typeof window.__viGarantirNick === 'function') {
+          posUsaAuditor = true;
+          Promise.resolve().then(() => window.__viGarantirNick()).then((r) => {
+            if (r && r.ok) log('nick resolvido:', (r && r.nick) || 'ok');
+            else log('desisti: nick — ' + ((r && r.erro) || 'conta sem nick'));
+          }).catch((e) => log('desisti: nick — ' + ((e && e.message) || e)));
+          return;
+        }
+      }
+      if (posUsaAuditor) return;
+      return passoPosLogin();
+    }
+    if (decorrido > LIMITE_MS) {
+      log('desisti: tempo esgotado (' + Math.round(decorrido / 1000) + 's) · modo=' + (A ? A.mode : '?') +
+        ' · usuario=' + (u ? (u.email || u.uid || 'sim') : 'nenhum') +
+        ' · #title=' + (classeTitle || 'ausente') +
+        ' · formularios=' + document.querySelectorAll('form[data-f="login"]').length +
+        ' · msg=' + (msgDoJogo() || 'nenhuma'));
+      return;
+    }
+    if (A && A.mode === 'offline') {
+      log('desisti: o jogo ficou offline sem contas (' + String(A.err || 'sem detalhe').slice(0, 120) + ')');
+      return;
+    }
+    // Só envia quando o Firebase já está no comando e a tela saiu do "carregando/busy".
+    const pronto = !!(A && A.mode === 'firebase' && A.ready !== false && title &&
+      !title.classList.contains('busy') && !title.classList.contains('out'));
+    if (enviado) {
+      if (!pronto && !u && decorrido - ultimoDiag > 5000) {
+        ultimoDiag = decorrido;
+        log('aguardando login… modo=' + (A ? A.mode : '?') + ' · #title=' + (classeTitle || 'ausente'));
       }
       return setTimeout(tentar, 600);
+    }
+    if (!pronto) {
+      if (decorrido - ultimoDiag > 5000) {
+        ultimoDiag = decorrido;
+        log('aguardando o jogo ficar pronto para login… modo=' + (A ? A.mode : '?') + ' · #title=' + (classeTitle || 'ausente'));
+      }
+      return setTimeout(tentar, 400);
+    }
+    if (u) {
+      // Já existe uma conta logada (outra pessoa ou prévia): sai para aparecer o formulário.
+      const sair = document.querySelector('[data-ti="switch"]');
+      if (sair) {
+        if (decorrido - ultimoDiag > 4000) {
+          ultimoDiag = decorrido;
+          log('trocando de conta em', String(u.email || u.uid || 'conta atual'));
+        }
+        try { sair.click(); } catch (_) {}
+      }
+      return setTimeout(tentar, 600);
+    }
+    const form = acharForm();
+    if (!form) {
+      if (decorrido - ultimoDiag > 5000) {
+        ultimoDiag = decorrido;
+        log('aguardando o formulário de login… modo=' + (A ? A.mode : '?') + ' · #title=' + (classeTitle || 'ausente'));
+      }
+      return setTimeout(tentar, 500);
     }
     set(form.querySelector('input[name="email"]'), ALVO);
     set(form.querySelector('input[name="pw"]'), SENHA);
     const botao = form.querySelector('button[type="submit"]');
-    if (botao) botao.click();
+    if (botao && !botao.disabled) { try { botao.click(); } catch (_) {} }
     else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     enviado = true;
     log('login enviado para', ALVO);
     setTimeout(tentar, 800);
   };
-  setTimeout(tentar, 700);
+  setTimeout(tentar, 500);
 })();`;
   }
 
@@ -2099,9 +2435,10 @@
     const abertas = new Set((window.__viGrade?.contasAbertas?.() || []).map(String));
     const mortas = Object.keys(mapa).filter((aba) => !abertas.has(aba));
     if (!mortas.length) return null;
-    const proximo = { ...mapa };
-    mortas.forEach((aba) => delete proximo[aba]);
-    return proximo;
+    return alterarContasEmUso((atual) => {
+      mortas.forEach((aba) => delete atual[aba]);
+      return atual;
+    });
   }
 
   async function carregar({ dasAbas = true } = {}) {
@@ -2111,7 +2448,7 @@
       const dados = await window.launcher.viGet();
       aplicarDados(dados);
       const podado = abasQueMorreram();
-      if (podado) await gravarContasEmUso(podado);
+      if (podado) await podado;
       render();
       void carregarHistorico(); // o histórico acompanha o painel
       if (dados && dados.ilegivel) toast('O arquivo da auditoria estava corrompido — recomeçando do zero', 'erro');
@@ -2504,7 +2841,7 @@
   });
 
   document.addEventListener('keydown', (evento) => {
-    if (evento.key === 'Escape' && visaoAtual() === 'audit') trocarVisao('grid');
+    if (evento.key === 'Escape' && visaoAtual() !== 'grid') trocarVisao('grid');
   });
 
   // as abas do jogo avisam quando o auditor salvou algo novo (ver guest-preload.js)
@@ -2524,5 +2861,5 @@
   if (!document.body.dataset.view) document.body.dataset.view = 'grid';
   auditView.hidden = true;
 
-  window.__viAudit = { webviewPronta };
+  window.__viAudit = { webviewPronta, trocarVisao };
 })();

@@ -32,12 +32,13 @@ Os arquivos saem em `dist/`:
 
 | Ação | Onde |
 |------|------|
-| Entrar em todas | Botão azul da toolbar |
+| Entrar em todas | Botão dourado da toolbar |
 | Atualizar todas | Ícone de refresh |
 | Limpar cookies/cache | Ícone de lixeira |
 | Alternar quantidade (1→2→3→4→6→9) | Ícone de grade |
 | Voltar / atualizar / tela cheia / limpar página | Barra de cada conta |
 | Painel de auditoria | Botão **Auditoria** da toolbar |
+| Buscar itens Supremo & Mítico | Botão **Itens** da toolbar |
 
 ## Painel de auditoria (Valor Idle)
 
@@ -109,6 +110,25 @@ esses campos: uma leitura do jogo que chegue vazia (ou sem o campo) nunca apaga 
 digitado na mão. A senha fica no `valor-auditoria.json` (o **Exportar JSON** leva tudo,
 como backup); o **Exportar CSV** não tem coluna de senha.
 
+### Buscar itens (Supremo & Mítico)
+
+O botão **Itens** da toolbar abre uma página que reúne, numa tabela só, todos os itens
+míticos/supremos que a auditoria já leu nas contas. Não há arquivo separado nem import:
+o que é lido no painel Auditoria aparece aqui, e a página se atualiza sozinha quando
+qualquer aba grava algo novo.
+
+| Onde | O que faz |
+|------|-----------|
+| **Itens** (toolbar) | Abre a página; a grade de contas fica oculta enquanto ela está aberta (como a Auditoria). Feche com **← Voltar** ou **Esc** |
+| **Buscar** | Pelo nome do item, conjunto, slot, nick, conta ou linhas de efeito |
+| **Raridade / Conjunto / Slot / Status (contém)** | Chips por raridade e conjunto, select de slot, chips de status — o filtro de status exige que o item tenha *todos* os marcados. Além dos numéricos (Atq/Def/VAT/Crit/VMo/Sup), há chips de **efeito** de Capacete/Acessório (Poder das habilidades, Recarga das habilidades, Golpes/alvos extras, dano crítico, roubo de vida, força de cura), lidos das linhas de efeito que o jogo mostra |
+| **só itens equipados** | Mostra apenas itens que estão em algum herói |
+| **⭐ Favoritos** | ★ em cada linha é salvo no navegador (os mesmos favoritos da página standalone gerada da auditoria); o botão filtra só os favoritados |
+| **Baixar CSV** | Grava o resultado *filtrado* em planilha, pelo diálogo de salvar normal do launcher |
+
+A linha traz raridade, item (com as linhas de efeito), conjunto + slot, os status
+numéricos, refino, em qual herói está equipado e a conta. 🔒 = item bloqueado.
+
 ### Correio e baús (o que o jogo só faz pela tela)
 
 Resgatar cupom **não** entrega nada direto: o prêmio vira carta no **Correio**, e os baús que
@@ -168,6 +188,7 @@ npm test              # store + leitura de itens (node) + painel ponta a ponta n
 npm run test:store    # fusoes do arquivo de auditoria
 npm run test:itens    # leitura da ficha do item no tooltip do jogo
 npm run test:painel   # painel inteiro, no Electron
+npm run test:itens-painel   # página "Buscar itens", no Electron
 npm run preview:painel -- /tmp/painel.png   # gera um PNG do painel com contas de exemplo
 ```
 

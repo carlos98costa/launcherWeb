@@ -45,6 +45,22 @@
       Auditoria
     </button>
 
+    <button id="btnItens" class="btn-audit" type="button" title="Buscar itens Supremo & Mítico em todas as contas auditadas" aria-pressed="false">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"/>
+        <path d="M21 21l-4.35-4.35"/>
+      </svg>
+      Itens
+    </button>
+
+    <button id="btnHerois" class="btn-audit" type="button" title="Buscar heróis Supremo & Mítico em todas as contas auditadas" aria-pressed="false">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8z"/>
+        <path d="M8 15l3-3 3 3M12 9v6"/>
+      </svg>
+      Heróis
+    </button>
+
     <button id="btnAddTab" class="btn-icon btn-add-tab" type="button" title="Abrir nova aba">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <path d="M12 5v14M5 12h14"/>
@@ -216,6 +232,143 @@
     </div>
   </section>
 
+  <section id="itensView" class="itens-view" hidden aria-label="Buscar itens Supremo e Mítico do Valor Idle">
+    <header class="it-head">
+      <div class="it-title">
+        <h2>Itens <b class="it-sup">Supremo</b> &amp; <b class="it-mit">Mítico</b> · Valor Idle</h2>
+        <p id="itSubtitle">Nenhum dado carregado</p>
+      </div>
+      <div class="it-tools">
+        <button id="btnItensCsv" class="btn-mini" type="button" title="Baixar planilha CSV com os itens filtrados">Baixar CSV</button>
+        <button id="btnItensBack" class="btn-mini" type="button">← Voltar</button>
+      </div>
+    </header>
+
+    <div class="it-filtros">
+      <input id="itSearch" type="search" placeholder="Buscar: item, conjunto, slot, nick ou conta…" autocomplete="off" spellcheck="false" />
+      <div class="it-grupo"><span class="it-rot">Raridade</span><span id="itFiltRara"></span></div>
+      <div class="it-grupo"><span class="it-rot">Conjunto</span><span id="itFiltConj"></span></div>
+      <div class="it-grupo">
+        <span class="it-rot">Slot</span>
+        <select id="itFiltSlot" aria-label="Filtrar por slot"><option value="">Todos</option></select>
+      </div>
+      <div class="it-grupo">
+        <span class="it-rot">Status (contém)</span>
+        <span id="itFiltSt"></span>
+      </div>
+      <label class="it-eq">
+        <input type="checkbox" id="itFiltEq" />
+        <span>só itens equipados</span>
+      </label>
+      <span class="it-resumo">Resultados: <b id="itNRes">0</b> de <b id="itNtot">0</b></span>
+      <button id="itBtnFav" class="btn-mini it-fav" type="button" title="Mostrar apenas itens favoritados">⭐ Favoritos (<span id="itNfFav">0</span>)</button>
+      <button id="itBtnLimpar" class="btn-mini" type="button" title="Limpar todos os filtros">Limpar filtros</button>
+      <span class="it-ordenar">
+        <span class="it-rot">Ordenar</span>
+        <select id="itOrdem" aria-label="Ordenar">
+          <option value="reto">Relevância (Supremo 1º)</option>
+          <option value="nome">Nome A–Z</option>
+          <option value="conj">Conjunto</option>
+          <option value="conta">Conta</option>
+        </select>
+      </span>
+    </div>
+
+    <div class="it-tabela-wrap">
+      <table class="it-tabela">
+        <thead>
+          <tr>
+            <th style="width:30px" aria-label="Favoritar"></th>
+            <th>Raridade</th>
+            <th>Item</th>
+            <th>Conjunto</th>
+            <th>Status</th>
+            <th>Refino</th>
+            <th>Equipado em</th>
+            <th>Conta</th>
+          </tr>
+        </thead>
+        <tbody id="itTb"></tbody>
+      </table>
+    </div>
+
+    <p class="it-leg">
+      <b>★</b> = favoritar (fica salvo neste navegador) · clique em <b>⭐ Favoritos</b> para ver só os favoritados —
+      Status numéricos: <b>Atq</b> = Ataque · <b>Def</b> = Defesa · <b>VAT</b> = Vel. de Ataque ·
+      <b>Crit</b> = Crítico · <b>VMo</b> = Vel. de Movimento · <b>Sup</b> = Suporte —
+      Status de efeitos (Capacete/Acessório): <b>Pder</b> = Poder das habilidades ·
+      <b>Rec</b> = Recarga das habilidades · <b>Golpes</b> = Golpes/alvos extras ·
+      <b>D Crit</b> = Dano crítico · <b>R Vid</b> = Roubo de vida · <b>Curas</b> = Força de cura —
+      o filtro de status exige que o item tenha <i>todos</i> os status marcados.
+    </p>
+  </section>
+
+  <section id="heroisView" class="herois-view" hidden aria-label="Buscar heróis Supremo e Mítico do Valor Idle">
+    <header class="hr-head">
+      <div class="hr-title">
+        <h2>Heróis <b class="hr-sup">Supremo</b> &amp; <b class="hr-mit">Mítico</b> · Valor Idle</h2>
+        <p id="hrSubtitle">Nenhum dado carregado</p>
+      </div>
+      <div class="hr-tools">
+        <button id="btnHeroisCsv" class="btn-mini" type="button" title="Baixar planilha CSV com os heróis filtrados">Baixar CSV</button>
+        <button id="btnHeroisBack" class="btn-mini" type="button">← Contas</button>
+      </div>
+    </header>
+
+    <div class="hr-filtros">
+      <input id="hrSearch" type="search" placeholder="Buscar: herói, atributo principal, nick ou conta…" autocomplete="off" spellcheck="false" />
+      <div class="hr-grupo"><span class="hr-rot">Raridade</span><span id="hrFiltRara"></span></div>
+      <div class="hr-grupo"><span class="hr-rot">Atributo principal</span><span id="hrFiltAtrib"></span></div>
+      <div class="hr-grupo">
+        <span class="hr-rot">Potencial mínimo</span>
+        <select id="hrFiltPot" aria-label="Filtrar por potencial mínimo"><option value="">Qualquer</option></select>
+      </div>
+      <label class="hr-eq">
+        <input type="checkbox" id="hrFiltEq" />
+        <span>só heróis com itens Supremo/Mítico equipados</span>
+      </label>
+      <span class="hr-resumo">Resultados: <b id="hrNRes">0</b> de <b id="hrNtot">0</b></span>
+      <button id="hrBtnFav" class="btn-mini" type="button" title="Mostrar apenas heróis favoritados">⭐ Favoritos (<span id="hrNfFav">0</span>)</button>
+      <button id="hrBtnLimpar" class="btn-mini" type="button" title="Limpar todos os filtros">Limpar filtros</button>
+      <span class="hr-ordenar">
+        <span class="hr-rot">Ordenar</span>
+        <select id="hrOrdem" aria-label="Ordenar">
+          <option value="rele">Relevância (Supremo 1º)</option>
+          <option value="nome">Nome A–Z</option>
+          <option value="potencial">Potencial (maior primeiro)</option>
+          <option value="poder">Poder (maior primeiro)</option>
+          <option value="conta">Conta</option>
+        </select>
+      </span>
+    </div>
+
+    <div class="hr-tabela-wrap">
+      <table class="hr-tabela">
+        <thead>
+          <tr>
+            <th style="width:30px" aria-label="Favoritar"></th>
+            <th>Raridade</th>
+            <th>Herói</th>
+            <th>Poder</th>
+            <th>Potencial</th>
+            <th>Atributos</th>
+            <th>Itens Supremo/Mítico equipados</th>
+            <th>Conta</th>
+          </tr>
+        </thead>
+        <tbody id="hrTb"></tbody>
+      </table>
+    </div>
+
+    <p class="hr-leg">
+      <b>★</b> = favoritar (fica salvo neste navegador) · clique em <b>⭐ Favoritos</b> para ver só os favoritados —
+      Atributos: <b>ATQ</b> = Ataque · <b>DEF</b> = Defesa · <b>VAT</b> = Vel. Ataque ·
+      <b>VMO</b> = Movimento · <b>CRT</b> = Crítico · <b>SUP</b> = Suporte —
+      o atributo <b>realçado em dourado</b> é o principal da função do herói —
+      só aparecem os heróis que a auditoria já leu (míticos e supremos).
+    </p>
+  </section>
+
   <div id="layoutMenu" class="layout-menu" role="menu" aria-label="Escolher layout">
     <button type="button" role="menuitem" data-layout="equal">
       <svg class="opt-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -331,5 +484,7 @@
 
   <script src="renderer.js"></script>
   <script src="auditoria.js"></script>
+  <script src="itens.js"></script>
+  <script src="herois.js"></script>
 </body>
 </html>

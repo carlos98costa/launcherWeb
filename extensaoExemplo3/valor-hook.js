@@ -13,7 +13,10 @@
                'goldSrv','chestsSrv','fragSrv','openModal','toast','acctKey','saveKnown','stChestUse','stGoldUse',
                'S','SESS','ACCT','MKT','BAL','CHQ','CHESTS','CHEST_KEYS','SAVE_KEY','SAVE_EPOCH','GAME_VERSION',
                /* só leitura, para a auditoria usar as regras do próprio jogo */
-               'itemLines','itemNm','rfLv','setKeyOf','SETS','heroCalc','heroPot','AGENTS','SLOT_NAME','STATS','RAR','inm'];
+               'itemLines','itemNm','rfLv','setKeyOf','SETS','heroCalc','heroPot','AGENTS','SLOT_NAME','STATS','RAR','inm',
+               /* perfil/nick: o launcher usa isto para sair da tela "Escolha seu nick" */
+               'nickMine','nickClaim','nickTaken','nickSuggest','nickCheck','nickNewCheck','nickModal','profEnter',
+               'closeModal','renderAcct'];
   function arm(n) {
     return LIVE.indexOf(n) >= 0
       ? 'try{if(typeof ' + n + '!=="undefined"){o["' + n + '"]=function(){return ' + n + '};o.ok.push("' + n + '")}else{o.fail.push("' + n + '")}}catch(e){o.fail.push("' + n + '")}'

@@ -115,8 +115,8 @@ const trecho = fonte.slice(fonte.indexOf('  var CUPONS ='), fonte.indexOf('  /* 
 const ns = {};
 const RN = ['Comum', 'Incomum', 'Raro', 'Épico', 'Lendário', 'Mítico', 'Supremo'];
 const P = () => {};
-const carregar = new Function('document', 'PointerEvent', 'RN', 'P', trecho + '\n  return { extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat, resgatarCupons, classificarCupom, classificarResgate, normalizarCupom, sessaoDaAba, auditarDoSave, lerSaves, potencialDoHeroi, toastsLidos, limparToasts, caixaVisivel, cuidarDaConta, botaoDeBau, bausRestantes, limiteDeRede };');
-const { extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat, resgatarCupons, classificarCupom, classificarResgate, normalizarCupom, sessaoDaAba, auditarDoSave, lerSaves, potencialDoHeroi, toastsLidos, limparToasts, caixaVisivel, cuidarDaConta, botaoDeBau, bausRestantes, limiteDeRede } = carregar(documento, global.PointerEvent, RN, P);
+const carregar = new Function('document', 'PointerEvent', 'RN', 'P', trecho + '\n  return { emPreviaLocal, extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat, resgatarCupons, classificarCupom, classificarResgate, normalizarCupom, sessaoDaAba, auditarDoSave, lerSaves, potencialDoHeroi, toastsLidos, limparToasts, caixaVisivel, cuidarDaConta, botaoDeBau, bausRestantes, limiteDeRede };');
+const { emPreviaLocal, extrairFichaItem, fichaItem, coletarItens, lerAtributos, numeroDeStat, resgatarCupons, classificarCupom, classificarResgate, normalizarCupom, sessaoDaAba, auditarDoSave, lerSaves, potencialDoHeroi, toastsLidos, limparToasts, caixaVisivel, cuidarDaConta, botaoDeBau, bausRestantes, limiteDeRede } = carregar(documento, global.PointerEvent, RN, P);
 
 // ---- o "jogo" responde ao data-tip ---------------------------------------
 const SONDAS = [];
@@ -462,6 +462,25 @@ console.log('OK: itens de Capacete/Acessório, nome com refino, slot e bônus do
 
 assert.strictEqual(sessaoDaAba('UID_NAO_EXISTE'), null, 'a aba não confirma o UID de outro save');
 assert.strictEqual(auditarDoSave('UID_NAO_EXISTE'), null, 'um UID ausente nunca devolve o save de outra conta');
+
+// save de prévia local (uid "local") não é conta de verdade: nunca vale como sessão nem ficha
+const SALVO_LOCAL = { 'valor-idle-save-v1:local': JSON.stringify({ savedAt: 1_800_000_000_000, heroes: [], items: [] }) };
+global.localStorage = {
+  get length() { return Object.keys(SALVO_LOCAL).length; },
+  key: (i) => Object.keys(SALVO_LOCAL)[i] || null,
+  getItem: (k) => (k in SALVO_LOCAL ? SALVO_LOCAL[k] : null),
+  setItem: () => {},
+};
+assert.deepStrictEqual(lerSaves(), [], 'lerSaves ignora o save da prévia local');
+assert.strictEqual(sessaoDaAba(), null, 'prévia local não finge sessão');
+assert.strictEqual(sessaoDaAba('local'), null, 'nem pedindo o uid "local"');
+assert.strictEqual(auditarDoSave(), null, 'prévia local não gera ficha');
+global.window.__VI = { ACCT: () => ({ mode: 'local', user: { uid: 'local', provider: 'local', email: '' } }) };
+assert.strictEqual(emPreviaLocal(), true, 'reconhece o modo prévia local');
+global.window.__VI = { ACCT: () => ({ mode: 'firebase', user: { uid: 'u1', provider: 'password' } }) };
+assert.strictEqual(emPreviaLocal(), false, 'conta real não é prévia');
+global.window.__VI = null;
+console.log('OK: save/prévia local (uid "local") é ignorado como sessão e como conta');
 
 // aba sem save nenhum: o auditor avisa em vez de inventar
 global.localStorage = { length: 0, key: () => null, getItem: () => null, setItem: () => {} };
